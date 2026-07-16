@@ -8,6 +8,7 @@ namespace Settings {
     void begin();
     Mode getMode();
     void toggleMode();
+    bool isSilent();
 
     void calibrateWet(uint8_t pF);
     void calibrateDry(uint8_t pF);

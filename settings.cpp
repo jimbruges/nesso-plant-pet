@@ -1,6 +1,7 @@
 #include "settings.h"
 
 static RTC_DATA_ATTR Mode savedMode = MODE_ALWAYS_ON;
+static RTC_DATA_ATTR bool savedSilent = false;   // true = quiet (no beeps)
 static RTC_DATA_ATTR uint8_t savedDryCal = 0;   // 0 = uninitialized
 static RTC_DATA_ATTR uint8_t savedWetCal = 0;
 static RTC_DATA_ATTR uint8_t savedAirThresh = 0;
@@ -23,9 +24,32 @@ Mode Settings::getMode() {
     return savedMode;
 }
 
+bool Settings::isSilent() {
+    return savedSilent;
+}
+
+// Cycle order on each KEY2 press:
+//   1) SILENT + AUTO SLEEP
+//   2) SILENT + ALWAYS ON
+//   3) ALWAYS ON  (sound on)
+//   4) AUTO SLEEP (sound on)
+//   -> back to 1
 void Settings::toggleMode() {
-    savedMode = (savedMode == MODE_ALWAYS_ON) ? MODE_SLEEP : MODE_ALWAYS_ON;
-    Serial.printf("Mode toggled to: %d\n", savedMode);
+    if (savedSilent) {
+        if (savedMode == MODE_SLEEP) {
+            savedMode = MODE_ALWAYS_ON;        // SILENT+SLEEP -> SILENT+ALWAYS
+        } else {
+            savedSilent = false;              // SILENT+ALWAYS -> ALWAYS ON
+        }
+    } else {
+        if (savedMode == MODE_ALWAYS_ON) {
+            savedMode = MODE_SLEEP;           // ALWAYS ON -> AUTO SLEEP
+        } else {
+            savedSilent = true;               // AUTO SLEEP -> SILENT+SLEEP
+            savedMode = MODE_SLEEP;
+        }
+    }
+    Serial.printf("Mode: %d | Silent: %d\n", savedMode, savedSilent);
 }
 
 void Settings::calibrateWet(uint8_t pF) {

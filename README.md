@@ -63,3 +63,29 @@ Calibration values are saved between deep sleep cycles (RTC memory). A full powe
 - **Temperature/Humidity**: DHT11 on Grove port
 - **PIR**: Connected to GPIO2, triggers deep sleep wake
 - **Buzzer**: GPIO11, plays mood chimes
+
+## Build & Flash (for agents)
+
+- **Board FQBN**: `esp32:esp32:arduino_nesso_n1`
+- **Upload port**: `/dev/cu.usbmodem2101` (ESP32-C6, Nesso N1)
+- **Compile**: `arduino-cli compile --fqbn esp32:esp32:arduino_nesso_n1`
+- **Upload**: `arduino-cli upload -p /dev/cu.usbmodem2101 --fqbn esp32:esp32:arduino_nesso_n1`
+
+Always compile before uploading. After editing plant/leaf rendering, verify the build succeeds and then upload to confirm it runs on the device.
+
+## Resources (for agents)
+
+Start here when working on this project:
+
+- **`nesso-plant-tamagotchi.ino`** — Arduino entry point; `setup()`/`loop()`, sensor reads, mood selection, mode cycling, deep sleep.
+- **`tamagotchi.cpp` / `tamagotchi.h`** — Plant and character rendering: `drawMonsteraLeaf()`, stem/leaf layout, mood-driven animation. This is where leaf silhouette, colors, and poses live.
+- **`config.h`** — Pins, mood thresholds (temp/humidity/soil), timing constants, and display dimensions (`DISP_W` = 135, `DISP_H` = 240).
+- **`monstera-leaves.svg`** — Reference art for the Monstera leaf shape (visual guide only, not compiled into the sketch).
+
+### Key constraints / decisions
+
+- Display is 135×240; the plant is drawn into an `M5Canvas sprite(&M5.Display)` using `fillEllipse`, `fillTriangle`, and `drawLine`.
+- Plant leaves use a **fixed green palette** independent of mood; mood is expressed through face, animation, droop, and overlays.
+- `MOOD_THIRSTY` (dry soil) uses a separate brown/olive leaf palette (`MONSTERA_DRY_LEAF_COLOR` / `MONSTERA_DRY_HIGHLIGHT`); the stem stays green in all moods.
+- The stem is drawn past the pot top (`plantBot` +18) so the pot covers its base with no gap.
+- Monstera leaves should read as broad, lobed, fenestrated shapes — prefer rounded sinus gaps over long triangular edge cuts.

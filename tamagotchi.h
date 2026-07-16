@@ -53,6 +53,12 @@ static unsigned long bubbleStart = 0;
 static char bubbleSymbol[8] = "";
 static unsigned long lastBubbleTime = 0;
 
+// Spoken line (anthropomorphic speech shown on mood change)
+static bool speechActive = false;
+static unsigned long speechStart = 0;
+static unsigned long speechDur = 0;
+static char speechText[32] = "";
+
 // Random idle events
 static bool idleEventActive = false;
 static unsigned long idleEventStart = 0;

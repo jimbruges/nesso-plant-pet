@@ -163,30 +163,60 @@ static void playTone(int freq, int dur) {
     ledcWrite(BUZZER_PIN, 0);
 }
 
+// A short, warbling "robot syllable" — a quick pitch wobble so each blip
+// sounds synthetic and babbly rather than a clean musical tone.
+static void robotSyllable(int baseFreq, int dur) {
+    int f = baseFreq + random(-baseFreq / 5, baseFreq / 5);
+    if (f < 120) f = 120;
+    int wob = random(-40, 40);
+    ledcChangeFrequency(BUZZER_PIN, f, 8);
+    ledcWrite(BUZZER_PIN, 100 + random(0, 50));
+    delay(dur / 2);
+    ledcChangeFrequency(BUZZER_PIN, f + wob, 8);
+    delay(dur / 2);
+    ledcWrite(BUZZER_PIN, 0);
+}
+
+// Babbling-robot chirp: a randomized run of syllables whose average pitch
+// and direction depend on the mood, so every state change sounds different.
+static void babble(int baseFreq, int syllables, bool rising, int gap) {
+    for (int i = 0; i < syllables; i++) {
+        int f = baseFreq + (rising ? i * 70 : -i * 35);
+        robotSyllable(f, random(45, 95));
+        delay(gap + random(0, 50));
+    }
+}
+
 static void playChime(Mood mood) {
+    if (Settings::isSilent()) return;          // SILENT mode: no sound at all
     unsigned long now = millis();
     if (now - lastChimeTime < CHIME_COOLDOWN_MS && mood != MOOD_SURPRISED) return;
     lastChimeTime = now;
 
     switch (mood) {
         case MOOD_HAPPY:
-            playTone(523, 80); delay(90);
-            playTone(659, 120);
+            babble(620, 3, true, 30);          // cheerful little warble-up
             break;
         case MOOD_THIRSTY:
-            playTone(659, 80); delay(90);
-            playTone(440, 150);
+            babble(520, 2, false, 60);         // droopy, descending whine
+            break;
+        case MOOD_SOGGY:
+            babble(300, 3, false, 40);         // gurgly, low and wobbly
             break;
         case MOOD_COLD:
-            playTone(330, 60); delay(70);
-            playTone(311, 60);
+            babble(420, 4, false, 20);         // chattery, fast shivers
             break;
         case MOOD_HOT:
-            playTone(880, 60); delay(70);
-            playTone(988, 60);
+            babble(820, 3, true, 25);          // panicky high bleat
+            break;
+        case MOOD_DRY_AIR:
+            babble(560, 2, false, 50);         // brittle, crackly
+            break;
+        case MOOD_NO_PROBE:
+            babble(720, 4, true, 15);          // glitchy error gibberish
             break;
         case MOOD_SURPRISED:
-            playTone(1047, 100);
+            robotSyllable(1047, 120);          // single "bloop!"
             break;
         default:
             break;
@@ -225,186 +255,88 @@ static Mood calcMood(const SensorData& data) {
 
 static uint16_t currentStemColor = 0x0320;
 
-static void punchHole(int x, int y, int r, uint16_t bg) {
-    sprite.fillCircle(x, y, r, bg);
-}
+// Keep the plant itself visually stable while the background and character
+// mood change. The mood is still communicated by the face and animations.
+static const uint16_t MONSTERA_LEAF_COLOR = 0x04E0;
+static const uint16_t MONSTERA_LEAF_HIGHLIGHT = 0x07E0;
+static const uint16_t MONSTERA_STEM_COLOR = 0x03A0;
+static const uint16_t MONSTERA_HOLE_COLOR = 0x0200;
+static const uint16_t MONSTERA_DRY_LEAF_COLOR = 0x8A20;
+static const uint16_t MONSTERA_DRY_HIGHLIGHT = 0xB3A0;
 
-// Draw one Monstera leaf — polygon lobes with deep sinuses
-static void drawLeafLeft(int cx, int topY, uint16_t color, uint16_t bg,
-                          float sway, int droop, uint16_t highlight) {
-    int sw = (int)(sin(sway) * 5);
-    int dy = droop;
-    int ox = cx + sw;  // sway offset applied to whole leaf
+// A leaf is built around a sloping midrib. Ellipses make the lobes rounded at
+// this small resolution; background cuts between them create the characteristic
+// heart-shaped Monstera silhouette without requiring a large bitmap asset.
+static void drawMonsteraLeaf(int baseX, int baseY, int tipX, int tipY,
+                             int width, uint16_t color, uint16_t bg,
+                             uint16_t highlight, int droop) {
+    float dx = (float)(tipX - baseX);
+    float dy = (float)(tipY - baseY + droop);
+    float length = sqrt(dx * dx + dy * dy);
+    if (length < 1.0f) return;
 
-    // Petiole
-    sprite.drawLine(cx - 1, topY + 18, ox - 10, topY + 6, currentStemColor);
+    float ux = dx / length;
+    float uy = dy / length;
+    float px = -uy;
+    float py = ux;
 
-    // ── Leaf blade as polygon lobes ──
-    // Midrib runs from (ox, topY+2) down-left to (ox-14, topY+30+dy)
-    // Left lobes extend outward, right lobes stay near midrib
+    // Petiole and the thicker central blade.
+    sprite.drawLine(baseX, baseY, tipX, tipY + droop, currentStemColor);
+    sprite.drawLine(baseX, baseY, tipX, tipY + droop, highlight);
 
-    // Lobe 1 (top) — points upper-left
-    sprite.fillTriangle(
-        ox - 2, topY + 4,       // near midrib top
-        ox - 22, topY - 2,      // outer tip
-        ox - 12, topY + 10,     // base
-        color);
+    const float stations[] = {0.18f, 0.38f, 0.58f, 0.76f};
+    const int lobeRadii[] = {width / 3, width / 2, width / 2, width / 3};
+    for (int i = 0; i < 4; i++) {
+        float s = stations[i];
+        int mx = (int)(baseX + dx * s);
+        int my = (int)(baseY + (tipY - baseY + droop) * s);
+        int radius = lobeRadii[i];
+        int along = (i == 0) ? 3 : 5;
 
-    // Sinus 1 — gap between lobe 1 and 2 (background color)
-    sprite.fillTriangle(
-        ox - 14, topY + 6,
-        ox - 18, topY + 2,
-        ox - 10, topY + 12, bg);
+        // Opposing lobes taper toward the pointed tip.
+        int lx = (int)(mx + px * (radius * 0.72f));
+        int ly = (int)(my + py * (radius * 0.72f));
+        int rx = (int)(mx - px * (radius * 0.72f));
+        int ry = (int)(my - py * (radius * 0.72f));
+        sprite.fillEllipse(lx, ly, radius, along + 2, color);
+        sprite.fillEllipse(rx, ry, radius, along + 2, color);
 
-    // Lobe 2 (middle) — widest, points left
-    sprite.fillTriangle(
-        ox - 6, topY + 10,
-        ox - 30, topY + 12,
-        ox - 16, topY + 22,
-        color);
+        // Narrow veins from the midrib into each lobe.
+        sprite.drawLine(mx, my, lx, ly, highlight);
+        sprite.drawLine(mx, my, rx, ry, highlight);
 
-    // Sinus 2 — deep cut toward midrib
-    sprite.fillTriangle(
-        ox - 16, topY + 14,
-        ox - 22, topY + 10,
-        ox - 12, topY + 20, bg);
+        // Deep sinuses separate adjacent lobes. They stop short of the midrib,
+        // which is how mature Monstera leaves retain their continuous center.
+        if (i < 3) {
+            float next = stations[i + 1];
+            int sx = (int)(baseX + dx * ((s + next) * 0.5f));
+            int sy = (int)(baseY + (tipY - baseY + droop) * ((s + next) * 0.5f));
+            int cut = radius / 2 + 2;
+            // Rounded gaps preserve the broad, lobed Monstera silhouette.
+            sprite.fillEllipse((int)(sx + px * cut), (int)(sy + py * cut), cut, 3, bg);
+            sprite.fillEllipse((int)(sx - px * cut), (int)(sy - py * cut), cut, 3, bg);
+        }
 
-    // Lobe 3 (lower) — points down-left
-    sprite.fillTriangle(
-        ox - 8, topY + 20,
-        ox - 26, topY + 24,
-        ox - 14, topY + 30 + dy,
-        color);
+        // Fenestrations sit beside the midrib, not on the outside edge.
+        if (i > 0) {
+            int holeX = (int)(mx + px * (radius * 0.28f));
+            int holeY = (int)(my + py * (radius * 0.28f));
+            sprite.fillEllipse(holeX, holeY, 2 + (i == 1), 4, bg);
+            holeX = (int)(mx - px * (radius * 0.28f));
+            holeY = (int)(my - py * (radius * 0.28f));
+            sprite.fillEllipse(holeX, holeY, 2 + (i == 2), 4, bg);
+        }
+    }
 
-    // Right side lobes (smaller, near midrib)
-    sprite.fillTriangle(
-        ox + 2, topY + 6,
-        ox + 12, topY + 4,
-        ox + 6, topY + 14, color);
-
-    sprite.fillTriangle(
-        ox + 2, topY + 14,
-        ox + 10, topY + 16,
-        ox + 4, topY + 24, color);
-
-    // Sinus on right side
-    sprite.fillTriangle(
-        ox + 4, topY + 10,
-        ox + 8, topY + 8,
-        ox + 6, topY + 16, bg);
-
-    // Central midrib
-    sprite.drawLine(ox, topY + 3, ox - 12, topY + 28 + dy, highlight);
-
-    // Fenestrations — holes in the lobes
-    punchHole(ox - 18, topY + 8, 2, bg);   // lobe 1
-    punchHole(ox - 20, topY + 16, 2, bg);  // lobe 2
-    punchHole(ox - 16, topY + 26 + dy, 2, bg); // lobe 3
-
-    // Drip tip
-    sprite.fillTriangle(
-        ox - 12, topY + 28 + dy,
-        ox - 16, topY + 30 + dy,
-        ox - 10, topY + 34 + dy, color);
-}
-
-static void drawLeafRight(int cx, int topY, uint16_t color, uint16_t bg,
-                           float sway, int droop, uint16_t highlight) {
-    int sw = (int)(sin(sway) * 5);
-    int dy = droop;
-    int ox = cx - sw;  // mirror sway
-
-    // Petiole
-    sprite.drawLine(cx + 1, topY + 18, ox + 10, topY + 6, currentStemColor);
-
-    // ── Mirror of left leaf ──
-
-    // Lobe 1 (top) — points upper-right
-    sprite.fillTriangle(
-        ox + 2, topY + 4,
-        ox + 22, topY - 2,
-        ox + 12, topY + 10,
-        color);
-
-    // Sinus 1
-    sprite.fillTriangle(
-        ox + 14, topY + 6,
-        ox + 18, topY + 2,
-        ox + 10, topY + 12, bg);
-
-    // Lobe 2 (middle) — widest, points right
-    sprite.fillTriangle(
-        ox + 6, topY + 10,
-        ox + 30, topY + 12,
-        ox + 16, topY + 22,
-        color);
-
-    // Sinus 2
-    sprite.fillTriangle(
-        ox + 16, topY + 14,
-        ox + 22, topY + 10,
-        ox + 12, topY + 20, bg);
-
-    // Lobe 3 (lower)
-    sprite.fillTriangle(
-        ox + 8, topY + 20,
-        ox + 26, topY + 24,
-        ox + 14, topY + 30 + dy,
-        color);
-
-    // Left side lobes (smaller)
-    sprite.fillTriangle(
-        ox - 2, topY + 6,
-        ox - 12, topY + 4,
-        ox - 6, topY + 14, color);
-
-    sprite.fillTriangle(
-        ox - 2, topY + 14,
-        ox - 10, topY + 16,
-        ox - 4, topY + 24, color);
-
-    // Sinus on left
-    sprite.fillTriangle(
-        ox - 4, topY + 10,
-        ox - 8, topY + 8,
-        ox - 6, topY + 16, bg);
-
-    // Central midrib
-    sprite.drawLine(ox, topY + 3, ox + 12, topY + 28 + dy, highlight);
-
-    // Fenestrations
-    punchHole(ox + 18, topY + 8, 2, bg);
-    punchHole(ox + 20, topY + 16, 2, bg);
-    punchHole(ox + 16, topY + 26 + dy, 2, bg);
-
-    // Drip tip
-    sprite.fillTriangle(
-        ox + 12, topY + 28 + dy,
-        ox + 16, topY + 30 + dy,
-        ox + 10, topY + 34 + dy, color);
-}
-
-static void drawLeafJuvenile(int cx, int topY, uint16_t color,
-                              float sway, int droop, uint16_t highlight) {
-    int sw = (int)(sin(sway) * 3);
-    int dy = droop / 2;
-    int ox = cx + sw;
-
-    // Narrow unfurling leaf — simple pointed shape
-    sprite.fillTriangle(
-        ox, topY - 2 + dy,
-        ox - 4, topY + 10 + dy,
-        ox + 4, topY + 10 + dy,
-        color);
-
-    sprite.fillTriangle(
-        ox, topY + 8 + dy,
-        ox - 3, topY + 18 + dy,
-        ox + 3, topY + 18 + dy,
-        color);
-
-    // Vein
-    sprite.drawLine(ox, topY - 1 + dy, ox, topY + 16 + dy, highlight);
+    // A pointed leaf tip and a small glossy highlight on the upper surface.
+    sprite.fillTriangle(tipX, tipY + droop,
+                        (int)(tipX - ux * 8 + px * 3),
+                        (int)(tipY + droop - uy * 8 + py * 3),
+                        (int)(tipX - ux * 8 - px * 3),
+                        (int)(tipY + droop - uy * 8 - py * 3), color);
+    int shineX = (int)(baseX + dx * 0.46f + px * 2);
+    int shineY = (int)(baseY + (tipY - baseY + droop) * 0.46f + py * 2);
+    sprite.drawLine(shineX, shineY, shineX + (int)(ux * 5), shineY + (int)(uy * 5), highlight);
 }
 
 // ── Monstera plant render ────────────────────────────────────────
@@ -414,19 +346,41 @@ static void drawMonsteraPlant(int cx, int plantTop, int plantBot,
                                uint16_t highlight, uint16_t bg,
                                float leaf1, float leaf2, float leaf3,
                                int droop, Mood mood) {
-    currentStemColor = stemCol;
+    currentStemColor = MONSTERA_STEM_COLOR;
+    uint16_t renderLeafColor = (mood == MOOD_THIRSTY)
+                              ? MONSTERA_DRY_LEAF_COLOR : MONSTERA_LEAF_COLOR;
+    uint16_t renderHighlight = (mood == MOOD_THIRSTY)
+                             ? MONSTERA_DRY_HIGHLIGHT : MONSTERA_LEAF_HIGHLIGHT;
 
-    // Main stem (thick, dark)
-    sprite.fillRoundRect(cx - 3, plantTop + 12, 6, plantBot - plantTop - 12, 3, stemCol);
+    int swayL = (int)(sin(leaf1) * 4);
+    int swayR = (int)(sin(leaf2) * 4);
+    int swayT = (int)(sin(leaf3) * 3);
 
-    // Leaf petioles branch off main stem
-    sprite.drawLine(cx - 1, plantTop + 30, cx - 16, plantTop + 10 + droop/3, stemCol);
-    sprite.drawLine(cx + 1, plantTop + 25, cx + 16, plantTop + 8 + droop/3, stemCol);
+    // A real Monstera has a single upright rachis with petioles alternating
+    // up the stem. Draw the rear petioles and leaves first for depth.
+    // Continue below plantBot so the pot rim/soil covers the lower end
+    // without leaving a visible gap above the pot.
+    sprite.fillRoundRect(cx - 3, plantTop + 25, 6, plantBot - plantTop + 18, 3, MONSTERA_STEM_COLOR);
+    sprite.drawLine(cx - 1, plantTop + 56, cx - 34 + swayL, plantTop + 28 + droop / 3, MONSTERA_STEM_COLOR);
+    sprite.drawLine(cx + 1, plantTop + 47, cx + 35 + swayR, plantTop + 25 + droop / 3, MONSTERA_STEM_COLOR);
+    sprite.drawLine(cx - 1, plantTop + 38, cx - 14 + swayT, plantTop + 3 + droop / 4, MONSTERA_STEM_COLOR);
 
-    // Leaves — drawn after stem so they overlay
-    drawLeafLeft(cx, plantTop, leafColor, bg, leaf1, droop, highlight);
-    drawLeafRight(cx, plantTop, leafColor, bg, leaf2, droop, highlight);
-    drawLeafJuvenile(cx, plantTop - 4, leafColor, leaf3, droop, highlight);
+    // Keep the mature leaves separated so their silhouettes remain readable.
+    drawMonsteraLeaf(cx - 2, plantTop + 56, cx - 49 + swayL, plantTop + 22,
+                     16, renderLeafColor, MONSTERA_HOLE_COLOR,
+                     renderHighlight, droop);
+    drawMonsteraLeaf(cx + 2, plantTop + 47, cx + 49 + swayR, plantTop + 18,
+                     17, renderLeafColor, MONSTERA_HOLE_COLOR,
+                     renderHighlight, droop);
+    drawMonsteraLeaf(cx - 1, plantTop + 38, cx - 22 + swayT, plantTop + 1,
+                     12, renderLeafColor, MONSTERA_HOLE_COLOR,
+                     renderHighlight, droop / 2);
+
+    // A small upright crown leaf fills the center without merging the side leaves.
+    sprite.drawLine(cx, plantTop + 34, cx + 7 + swayT, plantTop + 7, MONSTERA_STEM_COLOR);
+    drawMonsteraLeaf(cx + 3, plantTop + 34, cx + 10 + swayT, plantTop - 4,
+                     11, renderLeafColor, MONSTERA_HOLE_COLOR,
+                     renderHighlight, droop / 2);
 
     // Aerial roots (NO_PROBE)
     if (mood == MOOD_NO_PROBE) {
@@ -616,6 +570,31 @@ static void drawBubble(int x, int y, const char* text) {
     sprite.setTextDatum(TL_DATUM);
 }
 
+// What the plant "says" when it enters each mood. Kept short to fit the
+// little speech bubble so it reads as a babbling, needy robot-plant.
+static const char* speechForMood(Mood mood) {
+    switch (mood) {
+        case MOOD_HAPPY:    return "I'm thriving!";
+        case MOOD_THIRSTY:  return "I'm so thirsty!";
+        case MOOD_SOGGY:    return "I'm drowning!";
+        case MOOD_COLD:     return "B-b-brrr, cold!";
+        case MOOD_HOT:      return "It's boiling! Phew!";
+        case MOOD_DRY_AIR:  return "Air's too dry...";
+        case MOOD_NO_PROBE: return "My probe fell out!";
+        case MOOD_SURPRISED:return "Oh! Hi there!";
+        case MOOD_SLEEPING: return "Shh... sleeping";
+    }
+    return "Hmm?";
+}
+
+static void setSpeech(const char* text, unsigned long dur) {
+    strncpy(speechText, text, sizeof(speechText) - 1);
+    speechText[sizeof(speechText) - 1] = '\0';
+    speechActive = true;
+    speechStart = millis();
+    speechDur = dur;
+}
+
 // ── Bottom data bar (always visible) ─────────────────────────────
 
 static void drawDataBar(const SensorData& data, int batteryPct, bool pirActive) {
@@ -711,6 +690,15 @@ static void drawCharacter(Mood mood, float temperature,
     // Background
     drawBackground(mood, frameCount);
 
+    // Persistent mute indicator (top-left) when in SILENT mode.
+    if (Settings::isSilent()) {
+        int mx = 6, my = 8;
+        sprite.fillTriangle(mx, my - 3, mx, my + 3, mx + 4, my, TFT_RED);
+        sprite.fillRect(mx + 4, my - 2, 2, 4, TFT_RED);
+        sprite.drawLine(mx + 8, my - 4, mx + 12, my + 4, TFT_RED);
+        sprite.drawLine(mx + 12, my - 4, mx + 8, my + 4, TFT_RED);
+    }
+
     uint16_t plantColor = moodToPlantColor(mood);
     uint16_t stemCol    = moodToStemColor(mood);
     uint16_t highlight  = moodToHighlightColor(mood);
@@ -751,9 +739,6 @@ static void drawCharacter(Mood mood, float temperature,
         case MOOD_THIRSTY:
             drawEyesSad(cx, faceY - bounce);
             drawMouthSad(cx, faceY + 16 - bounce);
-            // Wilted yellow leaf tip
-            sprite.fillEllipse(cx - 40 + (int)(sin(monsteraLeaf1Phase) * 5),
-                               56 + monsteraDroopOffset / 2 - bounce, 6, 4, 0xCFE0);
             break;
 
         case MOOD_SOGGY:
@@ -803,7 +788,9 @@ static void drawCharacter(Mood mood, float temperature,
 
     // ── Speech bubble ────────────────────────────────────────────
 
-    if (bubbleActive) {
+    if (speechActive) {
+        drawBubble(cx, plantTop - 6, speechText);
+    } else if (bubbleActive) {
         drawBubble(cx + 35, plantTop + 5, bubbleSymbol);
     }
 
@@ -876,13 +863,18 @@ static void drawCharacter(Mood mood, float temperature,
                 case MODE_ALWAYS_ON: label = "ALWAYS ON"; color = TFT_GREEN;  break;
                 case MODE_SLEEP:     label = "AUTO SLEEP"; color = TFT_YELLOW; break;
             }
-            int bannerY = DISP_H / 2 - 24;
-            sprite.fillRoundRect(4, bannerY, DISP_W - 8, 32, 6, BLACK);
-            sprite.drawRoundRect(4, bannerY, DISP_W - 8, 32, 6, color);
+            bool muted = Settings::isSilent();
+            int bannerY = DISP_H / 2 - 28;
+            int bannerH = 40;
+            sprite.fillRoundRect(4, bannerY, DISP_W - 8, bannerH, 6, BLACK);
+            sprite.drawRoundRect(4, bannerY, DISP_W - 8, bannerH, 6, color);
+            sprite.setTextDatum(MC_DATUM);
             sprite.setTextSize(2);
             sprite.setTextColor(color, BLACK);
-            sprite.setTextDatum(MC_DATUM);
-            sprite.drawString(label, DISP_W / 2, bannerY + 16);
+            sprite.drawString(label, DISP_W / 2, bannerY + 14);
+            sprite.setTextSize(1);
+            sprite.setTextColor(muted ? TFT_RED : TFT_GREEN, BLACK);
+            sprite.drawString(muted ? "MUTED" : "SOUND ON", DISP_W / 2, bannerY + 32);
             sprite.setTextDatum(TL_DATUM);
             sprite.setTextSize(1);
         }
@@ -927,7 +919,8 @@ void Tamagotchi::update(const SensorData& data) {
     if (newMood != currentMood) {
         lastMood = currentMood;
         currentMood = newMood;
-        playChime(currentMood);
+        playChime(currentMood);                       // beep (muted if SILENT)
+        setSpeech(speechForMood(currentMood), 3500); // say what's wrong
         talking = true;
         mouthAnimPhase = 1;
         mouthAnimTimer = now;
@@ -1026,7 +1019,13 @@ void Tamagotchi::update(const SensorData& data) {
 
     // ── Idle animations ──────────────────────────────────────────
 
-    if (talking) {
+    if (speechActive) {
+        // Keep the mouth moving like it's actually talking.
+        if (now - mouthAnimTimer > 220) {
+            mouthAnimTimer = now;
+            mouthAnimPhase = (mouthAnimPhase + 1) % 4;
+        }
+    } else if (talking) {
         if (now - mouthAnimTimer > 250) {
             mouthAnimTimer = now;
             mouthAnimPhase++;
@@ -1051,7 +1050,7 @@ void Tamagotchi::update(const SensorData& data) {
         eyeLookY = random(-1, 2);
     }
 
-    if (!bubbleActive && !idleEventActive) {
+    if (!bubbleActive && !idleEventActive && !speechActive) {
         if (now - lastBubbleTime > 8000 && random(0, 100) < 2) {
             lastBubbleTime = now;
             bubbleActive = true;
@@ -1070,6 +1069,9 @@ void Tamagotchi::update(const SensorData& data) {
     }
     if (bubbleActive && now - bubbleStart > 2500) {
         bubbleActive = false;
+    }
+    if (speechActive && now - speechStart > speechDur) {
+        speechActive = false;
     }
 
     if (!idleEventActive && !bubbleActive && !talking) {
@@ -1112,6 +1114,7 @@ void Tamagotchi::onPIRWake() {
     currentMood = MOOD_SURPRISED;
     monsteraBounceOffset = 8.0f;
     playChime(MOOD_SURPRISED);
+    if (!Settings::isSilent()) setSpeech(speechForMood(MOOD_SURPRISED), 2500);
 }
 
 void Tamagotchi::startWaterAnim() {
