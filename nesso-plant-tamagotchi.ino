@@ -21,6 +21,10 @@ static unsigned long lastBtnPress = 0;
 // KEY1 / BtnA press timing
 static unsigned long btnAPressStart = 0;
 static bool btnAHeld = false;
+// Pending short-click state (deferred so a 2nd click = air cal)
+static unsigned long btnAClickTime = 0;
+static bool btnAPending = false;
+static int btnAClickCount = 0;
 
 void setup() {
     Serial.begin(115200);
@@ -54,7 +58,11 @@ void setup() {
 }
 
 static void handleButton() {
-    // KEY1 / BtnA — calibration (short / long / very-long press)
+    // KEY1 / BtnA — calibration:
+    //   short press        -> wet  (single click)
+    //   double click       -> air  (probe in air, not in soil)
+    //   long press 2-5s  -> dry
+    //   very long >5s     -> reset
     if (M5.BtnA.wasPressed()) {
         btnAPressStart = millis();
         btnAHeld = true;
@@ -69,22 +77,47 @@ static void handleButton() {
             Tamagotchi::showCalibrationText("RESET CAL");
             Tamagotchi::triggerTalking();
             Serial.println("Calibration reset");
+            btnAPending = false;
+            Power::resetActivityTimer();
+            lastBtnPress = millis();
         } else if (duration > 2000) {
             lastReading = Sensors::read();
             Settings::calibrateDry(lastReading.moisturePF);
             Tamagotchi::showCalibrationText("DRY CAL");
             Tamagotchi::triggerTalking();
             Serial.printf("Dry cal: %u pF\n", lastReading.moisturePF);
+            btnAPending = false;
+            Power::resetActivityTimer();
+            lastBtnPress = millis();
         } else {
-            lastReading = Sensors::read();
+            // Short press: defer so a 2nd quick click = air calibration.
+            if (!btnAPending) {
+                btnAPending = true;
+                btnAClickCount = 1;
+            } else {
+                btnAClickCount++;
+            }
+            btnAClickTime = millis();
+        }
+    }
+
+    // Resolve a pending short click once the double-click window elapses.
+    if (btnAPending && (millis() - btnAClickTime > KEY1_DOUBLE_CLICK_MS)) {
+        btnAPending = false;
+        lastReading = Sensors::read();
+        if (btnAClickCount >= 2) {
+            Settings::calibrateAir(lastReading.moisturePF);
+            Tamagotchi::showCalibrationText("AIR CAL");
+            Serial.printf("Air cal: %u pF\n", lastReading.moisturePF);
+        } else {
             Settings::calibrateWet(lastReading.moisturePF);
             Tamagotchi::startWaterAnim();
-            Tamagotchi::triggerTalking();
             Serial.printf("Wet cal: %u pF\n", lastReading.moisturePF);
         }
-
+        Tamagotchi::triggerTalking();
         Power::resetActivityTimer();
         lastBtnPress = millis();
+        btnAClickCount = 0;
     }
 
     // KEY2 / BtnB — cycle modes

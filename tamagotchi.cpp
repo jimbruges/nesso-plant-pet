@@ -945,6 +945,18 @@ void Tamagotchi::begin() {
     lastMood = MOOD_HAPPY;
 }
 
+// Draw + push the current frame right now. Used to show a speech
+// bubble at the exact instant a beep starts, before the blocking
+// playChime() delay would otherwise delay it (and let the 200ms
+// render throttle drop the frame).
+static void pushFrame(const SensorData& data) {
+    bool pirNow = digitalRead(PIR_PIN);
+    drawCharacter(currentMood, data.temperature, data,
+                  Power::getBatteryLevel(), pirNow);
+    sprite.pushSprite(&M5.Display, 0, 0);
+    lastFrameTime = millis();
+}
+
 void Tamagotchi::update(const SensorData& data) {
     unsigned long now = millis();
 
@@ -963,6 +975,7 @@ void Tamagotchi::update(const SensorData& data) {
         lastMood = currentMood;
         currentMood = newMood;
         setSpeech(pickSpeech(currentMood), 3500); // say what's wrong first
+        pushFrame(data);                              // show the bubble NOW
         playChime(currentMood);                       // beep (muted if SILENT)
         talking = true;
         mouthAnimPhase = 1;
@@ -1101,6 +1114,7 @@ void Tamagotchi::update(const SensorData& data) {
             lastChatterTime = now;
             chatterInterval = 9000 + random(0, 11000);  // every 9-20s
             setSpeech(pickSpeech(currentMood), 4000);
+            pushFrame(data);                              // show the bubble NOW
             playChime(currentMood);
             talking = true;
             mouthAnimPhase = 1;
@@ -1161,8 +1175,8 @@ void Tamagotchi::onPIRWake() {
     surpriseStart = millis();
     currentMood = MOOD_SURPRISED;
     monsteraBounceOffset = 8.0f;
-    playChime(MOOD_SURPRISED);
     if (!Settings::isSilent()) setSpeech(pickSpeech(MOOD_SURPRISED), 2500);
+    playChime(MOOD_SURPRISED);
 }
 
 void Tamagotchi::startWaterAnim() {

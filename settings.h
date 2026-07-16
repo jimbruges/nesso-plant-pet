@@ -12,6 +12,7 @@ namespace Settings {
 
     void calibrateWet(uint8_t pF);
     void calibrateDry(uint8_t pF);
+    void calibrateAir(uint8_t pF);
     void resetCalibration();
     uint8_t getDryCal();
     uint8_t getWetCal();

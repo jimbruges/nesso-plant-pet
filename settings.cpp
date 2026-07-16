@@ -72,6 +72,18 @@ void Settings::calibrateDry(uint8_t pF) {
                   pF, savedDryCal, savedWetCal, savedAirThresh);
 }
 
+void Settings::calibrateAir(uint8_t pF) {
+    // One above the reading so the air value itself (moisturePF < airThresh)
+    // is detected as "in air" rather than falling through to a soil mood.
+    savedAirThresh = (pF < 255) ? pF + 1 : 255;
+    // Air must read lower than dry soil, or "in air" would never trigger.
+    if (savedAirThresh >= savedDryCal) {
+        savedAirThresh = (savedDryCal > 1) ? savedDryCal - 1 : 1;
+    }
+    Serial.printf("Cal air: %u pF (dry=%u wet=%u air=%u)\n",
+                  pF, savedDryCal, savedWetCal, savedAirThresh);
+}
+
 void Settings::resetCalibration() {
     savedDryCal = DEFAULT_DRY_CAL;
     savedWetCal = DEFAULT_WET_CAL;
