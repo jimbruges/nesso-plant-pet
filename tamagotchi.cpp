@@ -962,8 +962,8 @@ void Tamagotchi::update(const SensorData& data) {
     if (newMood != currentMood) {
         lastMood = currentMood;
         currentMood = newMood;
+        setSpeech(pickSpeech(currentMood), 3500); // say what's wrong first
         playChime(currentMood);                       // beep (muted if SILENT)
-        setSpeech(pickSpeech(currentMood), 3500); // say what's wrong
         talking = true;
         mouthAnimPhase = 1;
         mouthAnimTimer = now;
@@ -1094,14 +1094,14 @@ void Tamagotchi::update(const SensorData& data) {
         eyeLookY = random(-1, 2);
     }
 
-    // Periodic babble while awake in a steady state, so the plant keeps
-    // talking even when nothing changes.
-    if (!speechActive && !idleEventActive && currentMood != MOOD_SLEEPING) {
+    // Periodic babble in whatever state the plant is in, so it keeps
+    // talking and the line always matches the current mood (even sleeping).
+    if (!speechActive && !idleEventActive) {
         if (now - lastChatterTime > chatterInterval) {
             lastChatterTime = now;
-            chatterInterval = 15000 + random(0, 20000);  // every 15-35s
+            chatterInterval = 9000 + random(0, 11000);  // every 9-20s
+            setSpeech(pickSpeech(currentMood), 4000);
             playChime(currentMood);
-            setSpeech(pickSpeech(currentMood), 3500);
             talking = true;
             mouthAnimPhase = 1;
             mouthAnimTimer = now;
@@ -1119,12 +1119,23 @@ void Tamagotchi::update(const SensorData& data) {
             int r = random(0, 3);
             currentIdleEvent = (r == 0) ? IDLE_YAWN :
                                (r == 1) ? IDLE_STRETCH : IDLE_SNEEZE;
+            const char* idleLine = (currentIdleEvent == IDLE_YAWN)    ? "Yawn..." :
+                                  (currentIdleEvent == IDLE_STRETCH) ? "Stretch!" :
+                                                                     "Achoo!";
+            setSpeech(idleLine, 2000);
+            talking = true;
+            mouthAnimPhase = 1;
+            mouthAnimTimer = now;
         }
     }
     if (idleEventActive && now - idleEventStart > 2000) {
         idleEventActive = false;
         currentIdleEvent = IDLE_NONE;
     }
+
+    // A mood-change or chatter beep above may have blocked (delay) for
+    // ~1s, so re-read time before any expiry / render decisions.
+    now = millis();
 
     // ── Render ───────────────────────────────────────────────────
 
