@@ -47,17 +47,15 @@ static int eyeLookY = 0;
 static unsigned long eyeLookTimer = 0;
 static bool talking = false;
 
-// Speech bubble
-static bool bubbleActive = false;
-static unsigned long bubbleStart = 0;
-static char bubbleSymbol[8] = "";
-static unsigned long lastBubbleTime = 0;
-
 // Spoken line (anthropomorphic speech shown on mood change)
 static bool speechActive = false;
 static unsigned long speechStart = 0;
 static unsigned long speechDur = 0;
 static char speechText[32] = "";
+
+// Periodic "talking" while awake in a steady state
+static unsigned long lastChatterTime = 0;
+static unsigned long chatterInterval = 20000;
 
 // Random idle events
 static bool idleEventActive = false;

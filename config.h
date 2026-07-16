@@ -22,7 +22,7 @@
 // ── Timing (ms) ──────────────────────────────────────────────────
 #define SENSOR_READ_INTERVAL   2000   // DHT needs 2s between reads
 #define INACTIVITY_TIMEOUT     10000  // 10 s before sleep in MODE_SLEEP
-#define CHIME_COOLDOWN_MS      5000   // min time between chimes
+#define CHIME_COOLDOWN_MS      800    // debounce only; state changes always beep
 #define BLINK_INTERVAL_MS      4000   // eye blink period
 #define SURPRISE_DURATION_MS   1500   // how long surprise lasts
 

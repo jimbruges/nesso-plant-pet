@@ -572,17 +572,62 @@ static void drawBubble(int x, int y, const char* text) {
 
 // What the plant "says" when it enters each mood. Kept short to fit the
 // little speech bubble so it reads as a babbling, needy robot-plant.
-static const char* speechForMood(Mood mood) {
+// Several lines per mood so the plant never repeats itself. A random one is
+// picked each time it speaks.
+static const char* pickSpeech(Mood mood) {
     switch (mood) {
-        case MOOD_HAPPY:    return "I'm thriving!";
-        case MOOD_THIRSTY:  return "I'm so thirsty!";
-        case MOOD_SOGGY:    return "I'm drowning!";
-        case MOOD_COLD:     return "B-b-brrr, cold!";
-        case MOOD_HOT:      return "It's boiling! Phew!";
-        case MOOD_DRY_AIR:  return "Air's too dry...";
-        case MOOD_NO_PROBE: return "My probe fell out!";
-        case MOOD_SURPRISED:return "Oh! Hi there!";
-        case MOOD_SLEEPING: return "Shh... sleeping";
+        case MOOD_HAPPY: {
+            static const char* lines[] = {
+                "I'm thriving!", "Feeling leafy!", "Best day ever!",
+                "I'm so happy!", "Hello sunshine!"};
+            return lines[random(0, 5)];
+        }
+        case MOOD_THIRSTY: {
+            static const char* lines[] = {
+                "I'm so thirsty!", "Water me!", "I'm too dry!",
+                "Need a drink...", "So parched!"};
+            return lines[random(0, 5)];
+        }
+        case MOOD_SOGGY: {
+            static const char* lines[] = {
+                "I'm drowning!", "Too much water!", "Soggy roots!",
+                "Help, floods!", "Glug glug..."};
+            return lines[random(0, 5)];
+        }
+        case MOOD_COLD: {
+            static const char* lines[] = {
+                "B-b-brrr, cold!", "So chilly!", "F-freezing!",
+                "Need a blanket!", "Shivering..."};
+            return lines[random(0, 5)];
+        }
+        case MOOD_HOT: {
+            static const char* lines[] = {
+                "It's boiling! Phew!", "Too hot!", "Melting here!",
+                "So sweaty!", "Need shade!"};
+            return lines[random(0, 5)];
+        }
+        case MOOD_DRY_AIR: {
+            static const char* lines[] = {
+                "Air's too dry...", "Crispy leaves!", "Humidify me?",
+                "Parched air!", "My tips are browning!"};
+            return lines[random(0, 5)];
+        }
+        case MOOD_NO_PROBE: {
+            static const char* lines[] = {
+                "My probe fell out!", "Probe missing!", "Where's my sensor?",
+                "Reattach me!", "I'm unplugged!"};
+            return lines[random(0, 5)];
+        }
+        case MOOD_SURPRISED: {
+            static const char* lines[] = {
+                "Oh! Hi there!", "Surprise!", "Oh! A human!", "Eeep!"};
+            return lines[random(0, 4)];
+        }
+        case MOOD_SLEEPING: {
+            static const char* lines[] = {
+                "Shh... sleeping", "Zzz...", "Do not disturb", "Naptime..."};
+            return lines[random(0, 4)];
+        }
     }
     return "Hmm?";
 }
@@ -790,8 +835,6 @@ static void drawCharacter(Mood mood, float temperature,
 
     if (speechActive) {
         drawBubble(cx, plantTop - 6, speechText);
-    } else if (bubbleActive) {
-        drawBubble(cx + 35, plantTop + 5, bubbleSymbol);
     }
 
     // ── Idle event overlay ───────────────────────────────────────
@@ -920,10 +963,11 @@ void Tamagotchi::update(const SensorData& data) {
         lastMood = currentMood;
         currentMood = newMood;
         playChime(currentMood);                       // beep (muted if SILENT)
-        setSpeech(speechForMood(currentMood), 3500); // say what's wrong
+        setSpeech(pickSpeech(currentMood), 3500); // say what's wrong
         talking = true;
         mouthAnimPhase = 1;
         mouthAnimTimer = now;
+        lastChatterTime = now;   // don't immediately re-chatter after a change
     }
 
     // Eye blink
@@ -1050,31 +1094,24 @@ void Tamagotchi::update(const SensorData& data) {
         eyeLookY = random(-1, 2);
     }
 
-    if (!bubbleActive && !idleEventActive && !speechActive) {
-        if (now - lastBubbleTime > 8000 && random(0, 100) < 2) {
-            lastBubbleTime = now;
-            bubbleActive = true;
-            bubbleStart = now;
-            switch (currentMood) {
-                case MOOD_HAPPY:    strcpy(bubbleSymbol, "~"); break;
-                case MOOD_THIRSTY:  strcpy(bubbleSymbol, "?"); break;
-                case MOOD_SOGGY:    strcpy(bubbleSymbol, "!"); break;
-                case MOOD_COLD:     strcpy(bubbleSymbol, "*"); break;
-                case MOOD_HOT:      strcpy(bubbleSymbol, "!"); break;
-                case MOOD_SLEEPING: strcpy(bubbleSymbol, "z"); break;
-                case MOOD_DRY_AIR:  strcpy(bubbleSymbol, "~"); break;
-                default:            strcpy(bubbleSymbol, "~"); break;
-            }
+    // Periodic babble while awake in a steady state, so the plant keeps
+    // talking even when nothing changes.
+    if (!speechActive && !idleEventActive && currentMood != MOOD_SLEEPING) {
+        if (now - lastChatterTime > chatterInterval) {
+            lastChatterTime = now;
+            chatterInterval = 15000 + random(0, 20000);  // every 15-35s
+            playChime(currentMood);
+            setSpeech(pickSpeech(currentMood), 3500);
+            talking = true;
+            mouthAnimPhase = 1;
+            mouthAnimTimer = now;
         }
-    }
-    if (bubbleActive && now - bubbleStart > 2500) {
-        bubbleActive = false;
     }
     if (speechActive && now - speechStart > speechDur) {
         speechActive = false;
     }
 
-    if (!idleEventActive && !bubbleActive && !talking) {
+    if (!idleEventActive && !speechActive && !talking) {
         if (now > nextIdleEventTime) {
             nextIdleEventTime = now + 30000 + random(0, 40000);
             idleEventActive = true;
@@ -1114,7 +1151,7 @@ void Tamagotchi::onPIRWake() {
     currentMood = MOOD_SURPRISED;
     monsteraBounceOffset = 8.0f;
     playChime(MOOD_SURPRISED);
-    if (!Settings::isSilent()) setSpeech(speechForMood(MOOD_SURPRISED), 2500);
+    if (!Settings::isSilent()) setSpeech(pickSpeech(MOOD_SURPRISED), 2500);
 }
 
 void Tamagotchi::startWaterAnim() {
