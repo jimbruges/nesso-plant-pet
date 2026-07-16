@@ -1,0 +1,61 @@
+#include "settings.h"
+
+static RTC_DATA_ATTR Mode savedMode = MODE_ALWAYS_ON;
+static RTC_DATA_ATTR uint8_t savedDryCal = 0;   // 0 = uninitialized
+static RTC_DATA_ATTR uint8_t savedWetCal = 0;
+static RTC_DATA_ATTR uint8_t savedAirThresh = 0;
+
+#define DEFAULT_DRY_CAL     8
+#define DEFAULT_WET_CAL     12
+#define DEFAULT_AIR_THRESH  7
+
+void Settings::begin() {
+    if (savedDryCal == 0 || savedWetCal == 0) {
+        savedDryCal = DEFAULT_DRY_CAL;
+        savedWetCal = DEFAULT_WET_CAL;
+        savedAirThresh = DEFAULT_AIR_THRESH;
+    }
+    Serial.printf("Mode: %d | Cal: dry=%d wet=%d air=%d\n",
+                  savedMode, savedDryCal, savedWetCal, savedAirThresh);
+}
+
+Mode Settings::getMode() {
+    return savedMode;
+}
+
+void Settings::toggleMode() {
+    savedMode = (savedMode == MODE_ALWAYS_ON) ? MODE_SLEEP : MODE_ALWAYS_ON;
+    Serial.printf("Mode toggled to: %d\n", savedMode);
+}
+
+void Settings::calibrateWet(uint8_t pF) {
+    savedWetCal = pF;
+    if (savedDryCal >= savedWetCal) {
+        savedDryCal = savedWetCal - 2;
+    }
+    savedAirThresh = savedDryCal > 1 ? savedDryCal - 1 : 1;
+    Serial.printf("Cal wet: %u pF (dry=%u wet=%u air=%u)\n",
+                  pF, savedDryCal, savedWetCal, savedAirThresh);
+}
+
+void Settings::calibrateDry(uint8_t pF) {
+    savedDryCal = pF;
+    if (savedWetCal <= savedDryCal) {
+        savedWetCal = savedDryCal + 2;
+    }
+    savedAirThresh = savedDryCal > 1 ? savedDryCal - 1 : 1;
+    Serial.printf("Cal dry: %u pF (dry=%u wet=%u air=%u)\n",
+                  pF, savedDryCal, savedWetCal, savedAirThresh);
+}
+
+void Settings::resetCalibration() {
+    savedDryCal = DEFAULT_DRY_CAL;
+    savedWetCal = DEFAULT_WET_CAL;
+    savedAirThresh = DEFAULT_AIR_THRESH;
+    Serial.printf("Cal reset: dry=%u wet=%u air=%u\n",
+                  savedDryCal, savedWetCal, savedAirThresh);
+}
+
+uint8_t Settings::getDryCal()    { return savedDryCal; }
+uint8_t Settings::getWetCal()    { return savedWetCal; }
+uint8_t Settings::getAirThresh() { return savedAirThresh; }

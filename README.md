@@ -1,0 +1,65 @@
+# Plant Tamagotchi — Nesso N1
+
+A Monstera plant character for the Nesso N1 that reacts to real soil moisture, temperature, and humidity.
+
+## Features
+
+- **Monstera pixel art** with fenestrated leaves, glossy highlights, and independent leaf sway
+- **Mood system** driven by soil moisture, temperature, and humidity
+- **3 display modes**: Always On, Auto Sleep, Data View (cycle with KEY2)
+- **Calibration** for accurate soil moisture readings
+- **Deep sleep** with PIR motion wake
+
+## Mood States
+
+| Mood | Condition | Animation |
+|------|-----------|-----------|
+| Happy | Soil in sweet spot, temp/humidity OK | Perked leaves, glossy highlights, blush cheeks |
+| Thirsty | Soil below calibrated dry point | Leaves droop, yellow-green tint |
+| Soggy | Soil above calibrated wet point | Dark leaves, water droplets drip |
+| Cold | Temperature below 15C | Leaves curl, shiver, ice crystals |
+| Hot | Temperature above 30C | Leaves wilt, steam wisps, panting |
+| Dry Air | Humidity below 30% | Crispy brown leaf edges |
+| Sleeping | Sensor in air (not in soil) | Plant hidden, sleeping face on pot |
+| No Probe | Soil sensor hardware failure | X eyes, aerial roots |
+
+## Buttons
+
+| Button | Action |
+|--------|--------|
+| KEY1 short press (<2s) | Calibrate wet — water droplets animation |
+| KEY1 long press (2-5s) | Calibrate dry — "DRY CAL" flash |
+| KEY1 very long press (>5s) | Reset calibration — "RESET CAL" flash |
+| KEY2 | Cycle display modes |
+
+## Calibration
+
+The soil sensor reads capacitance in picofarads (pF). Different soils and probe depths give different baseline values, so calibration is needed for accurate mood readings.
+
+**Default calibration** (before first calibration):
+- Air: 7 pF
+- Dry soil: 8 pF
+- Wet soil: 12 pF
+
+### How to calibrate
+
+1. **Wait 20 seconds** after watering before calibrating wet
+2. **Short press KEY1** — calibrates the current reading as "wet soil". Water droplets will appear on screen.
+3. **Long press KEY1** (hold 2-5s) — calibrates the current reading as "dry soil". "DRY CAL" will flash on screen.
+4. **Very long press KEY1** (hold >5s) — resets to factory defaults. "RESET CAL" will flash on screen.
+
+### When to recalibrate
+
+- First time setup
+- After repotting or changing soil
+- If the plant is always showing the wrong mood
+- After moving the probe to a different position in the pot
+
+Calibration values are saved between deep sleep cycles (RTC memory). A full power cycle or flash erase resets to defaults.
+
+## Sensor Notes
+
+- **Soil**: CY8CMBR3 capacitive sensor via I2C (Grove port)
+- **Temperature/Humidity**: DHT11 on Grove port
+- **PIR**: Connected to GPIO2, triggers deep sleep wake
+- **Buzzer**: GPIO11, plays mood chimes

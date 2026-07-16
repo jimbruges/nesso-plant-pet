@@ -1,0 +1,1137 @@
+#include "tamagotchi.h"
+#include "power.h"
+
+static Mood currentMood = MOOD_HAPPY;
+static Mood lastMood    = MOOD_HAPPY;
+static unsigned long lastChimeTime = 0;
+static unsigned long surpriseStart = 0;
+static bool surpriseActive = false;
+static unsigned long lastBlinkTime = 0;
+static bool eyesClosed = false;
+static unsigned long lastFrameTime = 0;
+
+static bool waterAnimActive = false;
+static unsigned long waterAnimStart = 0;
+
+static bool calibTextActive = false;
+static unsigned long calibTextStart = 0;
+static char calibTextBuf[16] = "";
+
+static Mode  lastModeShown = MODE_ALWAYS_ON;
+static unsigned long modeFlashStart = 0;
+static bool  modeFlashActive = false;
+
+static unsigned long frameCount = 0;
+
+static int dropY[3] = {-1, -1, -1};
+static int dropX[3] = {0, 0, 0};
+static unsigned long lastDropSpawn = 0;
+
+static int steamY[3] = {-1, -1, -1};
+static int steamX[3] = {0, 0, 0};
+static unsigned long lastSteamSpawn = 0;
+
+static M5Canvas sprite(&M5.Display);
+
+// ── Colour helpers ───────────────────────────────────────────────
+
+static uint16_t moodToPlantColor(Mood mood) {
+    switch (mood) {
+        case MOOD_HAPPY:     return 0x04E0;
+        case MOOD_THIRSTY:   return 0xAFE0;
+        case MOOD_SOGGY:     return 0x0340;
+        case MOOD_COLD:      return 0x5140;
+        case MOOD_HOT:       return 0xEA00;
+        case MOOD_DRY_AIR:   return 0x8BC0;
+        case MOOD_NO_PROBE:  return 0x8200;
+        case MOOD_SURPRISED: return 0xFFE0;
+        case MOOD_SLEEPING:  return 0x0320;
+    }
+    return 0x04E0;
+}
+
+static uint16_t moodToStemColor(Mood mood) {
+    switch (mood) {
+        case MOOD_HAPPY:     return 0x0320;
+        case MOOD_THIRSTY:   return 0x8300;
+        case MOOD_SOGGY:     return 0x0280;
+        case MOOD_COLD:      return 0x4100;
+        case MOOD_HOT:       return 0x8180;
+        case MOOD_DRY_AIR:   return 0x6920;
+        case MOOD_NO_PROBE:  return 0x4A49;
+        case MOOD_SURPRISED: return 0x8300;
+        case MOOD_SLEEPING:  return 0x0280;
+    }
+    return 0x0320;
+}
+
+static uint16_t moodToHighlightColor(Mood mood) {
+    switch (mood) {
+        case MOOD_HAPPY:     return 0x07E0;
+        case MOOD_THIRSTY:   return 0xCFE0;
+        case MOOD_COLD:      return 0x87FF;
+        case MOOD_HOT:       return 0xFBE0;
+        default:             return 0x07E0;
+    }
+    return 0x07E0;
+}
+
+static uint16_t moodToPotColor(Mood mood) {
+    switch (mood) {
+        case MOOD_HAPPY:     return 0xA140;
+        case MOOD_THIRSTY:   return 0x8920;
+        case MOOD_SOGGY:     return 0x6920;
+        case MOOD_COLD:      return 0x6B4D;
+        case MOOD_HOT:       return 0xC180;
+        case MOOD_DRY_AIR:   return 0x81E0;
+        case MOOD_NO_PROBE:  return 0x4A49;
+        case MOOD_SURPRISED: return 0xA140;
+        case MOOD_SLEEPING:  return 0x6920;
+    }
+    return 0xA140;
+}
+
+// ── 8-bit animated background (lava lamp) ────────────────────────
+
+static void drawBackground(Mood mood, unsigned long frame) {
+    // Soft base colours per mood
+    uint16_t base, blob1, blob2, blob3;
+    switch (mood) {
+        case MOOD_HAPPY:
+            base  = 0x12A1; blob1 = 0x1AE4; blob2 = 0x1622; blob3 = 0x0D61; break;
+        case MOOD_THIRSTY:
+            base  = 0x3AE0; blob1 = 0x4BC0; blob2 = 0x4380; blob3 = 0x3300; break;
+        case MOOD_SOGGY:
+            base  = 0x0D35; blob1 = 0x19F1; blob2 = 0x1555; blob3 = 0x0C13; break;
+        case MOOD_COLD:
+            base  = 0x2909; blob1 = 0x3DEF; blob2 = 0x354E; blob3 = 0x20C7; break;
+        case MOOD_HOT:
+            base  = 0x5140; blob1 = 0x79E0; blob2 = 0x69C0; blob3 = 0x4920; break;
+        case MOOD_DRY_AIR:
+            base  = 0x2A00; blob1 = 0x4AE0; blob2 = 0x3A80; blob3 = 0x29C0; break;
+        case MOOD_SLEEPING:
+            base  = 0x0804; blob1 = 0x100A; blob2 = 0x0C08; blob3 = 0x0806; break;
+        case MOOD_NO_PROBE:
+            base  = 0x18C6; blob1 = 0x294A; blob2 = 0x2108; blob3 = 0x18C6; break;
+        case MOOD_SURPRISED:
+            base  = 0x1AE0; blob1 = 0x2FE0; blob2 = 0x27C0; blob3 = 0x1780; break;
+        default:
+            base  = 0x12A1; blob1 = 0x1AE4; blob2 = 0x1622; blob3 = 0x0D61; break;
+    }
+
+    sprite.fillScreen(base);
+
+    float t = frame * 0.02f;
+    int h = DISP_H - 22;  // stop above data bar
+
+    // Blob 1 — large, slow drift
+    int b1x = (int)(67 + sin(t * 0.7f) * 30);
+    int b1y = (int)(h/2 + cos(t * 0.5f) * (h/4));
+    sprite.fillEllipse(b1x, b1y, 38, 28, blob1);
+
+    // Blob 2 — medium, offset phase
+    int b2x = (int)(40 + cos(t * 0.6f + 1.0f) * 25);
+    int b2y = (int)(h/3 + sin(t * 0.4f + 2.0f) * (h/5));
+    sprite.fillEllipse(b2x, b2y, 30, 22, blob2);
+
+    // Blob 3 — smaller, faster
+    int b3x = (int)(95 + sin(t * 0.9f + 3.0f) * 20);
+    int b3y = (int)(h*0.6 + cos(t * 0.7f + 1.5f) * (h/6));
+    sprite.fillEllipse(b3x, b3y, 24, 18, blob3);
+
+    // Blob 4 — tall thin vertical drift (lava lamp column feel)
+    int b4x = (int)(67 + cos(t * 0.3f) * 15);
+    int b4y = (int)(h*0.45 + sin(t * 0.35f) * (h/3));
+    sprite.fillEllipse(b4x, b4y, 18, 32, blob1);
+
+    // Blob 5 — small accent blob
+    int b5x = (int)(110 + sin(t * 0.8f + 4.0f) * 18);
+    int b5y = (int)(h*0.35 + cos(t * 0.55f + 3.0f) * (h/5));
+    sprite.fillEllipse(b5x, b5y, 20, 15, blob2);
+
+    // Soft highlight blobs (lighter, adds depth)
+    sprite.fillEllipse(b1x + 5, b1y - 4, 12, 8, blob2);
+    sprite.fillEllipse(b3x - 3, b3y + 2, 8, 6, blob1);
+}
+
+// ── Buzzer ───────────────────────────────────────────────────────
+
+static void playTone(int freq, int dur) {
+    ledcChangeFrequency(BUZZER_PIN, freq, 8);
+    ledcWrite(BUZZER_PIN, 128);
+    delay(dur);
+    ledcWrite(BUZZER_PIN, 0);
+}
+
+static void playChime(Mood mood) {
+    unsigned long now = millis();
+    if (now - lastChimeTime < CHIME_COOLDOWN_MS && mood != MOOD_SURPRISED) return;
+    lastChimeTime = now;
+
+    switch (mood) {
+        case MOOD_HAPPY:
+            playTone(523, 80); delay(90);
+            playTone(659, 120);
+            break;
+        case MOOD_THIRSTY:
+            playTone(659, 80); delay(90);
+            playTone(440, 150);
+            break;
+        case MOOD_COLD:
+            playTone(330, 60); delay(70);
+            playTone(311, 60);
+            break;
+        case MOOD_HOT:
+            playTone(880, 60); delay(70);
+            playTone(988, 60);
+            break;
+        case MOOD_SURPRISED:
+            playTone(1047, 100);
+            break;
+        default:
+            break;
+    }
+}
+
+// ── Mood calculation ─────────────────────────────────────────────
+
+static Mood calcMood(const SensorData& data) {
+    if (!data.soilOK) return MOOD_NO_PROBE;
+
+    uint8_t airThresh  = Settings::getAirThresh();
+    uint8_t dryCal     = Settings::getDryCal();
+    uint8_t wetCal     = Settings::getWetCal();
+
+    if (data.moisturePF < airThresh) return MOOD_SLEEPING;
+
+    uint8_t range = wetCal - dryCal;
+    uint8_t quarter = range / 4;
+    if (quarter < 1) quarter = 1;
+    uint8_t thirstyThresh = dryCal + quarter;
+    uint8_t soggyThresh   = wetCal - quarter;
+
+    if (data.moisturePF < thirstyThresh) return MOOD_THIRSTY;
+    if (data.moisturePF > soggyThresh)   return MOOD_SOGGY;
+
+    if (data.dhtOK) {
+        if (data.temperature < TEMP_COLD) return MOOD_COLD;
+        if (data.temperature > TEMP_HOT)  return MOOD_HOT;
+        if (data.humidity < HUMID_LOW)    return MOOD_DRY_AIR;
+    }
+    return MOOD_HAPPY;
+}
+
+// ── Monstera leaf drawing ────────────────────────────────────────
+
+static uint16_t currentStemColor = 0x0320;
+
+static void punchHole(int x, int y, int r, uint16_t bg) {
+    sprite.fillCircle(x, y, r, bg);
+}
+
+// Draw one Monstera leaf — polygon lobes with deep sinuses
+static void drawLeafLeft(int cx, int topY, uint16_t color, uint16_t bg,
+                          float sway, int droop, uint16_t highlight) {
+    int sw = (int)(sin(sway) * 5);
+    int dy = droop;
+    int ox = cx + sw;  // sway offset applied to whole leaf
+
+    // Petiole
+    sprite.drawLine(cx - 1, topY + 18, ox - 10, topY + 6, currentStemColor);
+
+    // ── Leaf blade as polygon lobes ──
+    // Midrib runs from (ox, topY+2) down-left to (ox-14, topY+30+dy)
+    // Left lobes extend outward, right lobes stay near midrib
+
+    // Lobe 1 (top) — points upper-left
+    sprite.fillTriangle(
+        ox - 2, topY + 4,       // near midrib top
+        ox - 22, topY - 2,      // outer tip
+        ox - 12, topY + 10,     // base
+        color);
+
+    // Sinus 1 — gap between lobe 1 and 2 (background color)
+    sprite.fillTriangle(
+        ox - 14, topY + 6,
+        ox - 18, topY + 2,
+        ox - 10, topY + 12, bg);
+
+    // Lobe 2 (middle) — widest, points left
+    sprite.fillTriangle(
+        ox - 6, topY + 10,
+        ox - 30, topY + 12,
+        ox - 16, topY + 22,
+        color);
+
+    // Sinus 2 — deep cut toward midrib
+    sprite.fillTriangle(
+        ox - 16, topY + 14,
+        ox - 22, topY + 10,
+        ox - 12, topY + 20, bg);
+
+    // Lobe 3 (lower) — points down-left
+    sprite.fillTriangle(
+        ox - 8, topY + 20,
+        ox - 26, topY + 24,
+        ox - 14, topY + 30 + dy,
+        color);
+
+    // Right side lobes (smaller, near midrib)
+    sprite.fillTriangle(
+        ox + 2, topY + 6,
+        ox + 12, topY + 4,
+        ox + 6, topY + 14, color);
+
+    sprite.fillTriangle(
+        ox + 2, topY + 14,
+        ox + 10, topY + 16,
+        ox + 4, topY + 24, color);
+
+    // Sinus on right side
+    sprite.fillTriangle(
+        ox + 4, topY + 10,
+        ox + 8, topY + 8,
+        ox + 6, topY + 16, bg);
+
+    // Central midrib
+    sprite.drawLine(ox, topY + 3, ox - 12, topY + 28 + dy, highlight);
+
+    // Fenestrations — holes in the lobes
+    punchHole(ox - 18, topY + 8, 2, bg);   // lobe 1
+    punchHole(ox - 20, topY + 16, 2, bg);  // lobe 2
+    punchHole(ox - 16, topY + 26 + dy, 2, bg); // lobe 3
+
+    // Drip tip
+    sprite.fillTriangle(
+        ox - 12, topY + 28 + dy,
+        ox - 16, topY + 30 + dy,
+        ox - 10, topY + 34 + dy, color);
+}
+
+static void drawLeafRight(int cx, int topY, uint16_t color, uint16_t bg,
+                           float sway, int droop, uint16_t highlight) {
+    int sw = (int)(sin(sway) * 5);
+    int dy = droop;
+    int ox = cx - sw;  // mirror sway
+
+    // Petiole
+    sprite.drawLine(cx + 1, topY + 18, ox + 10, topY + 6, currentStemColor);
+
+    // ── Mirror of left leaf ──
+
+    // Lobe 1 (top) — points upper-right
+    sprite.fillTriangle(
+        ox + 2, topY + 4,
+        ox + 22, topY - 2,
+        ox + 12, topY + 10,
+        color);
+
+    // Sinus 1
+    sprite.fillTriangle(
+        ox + 14, topY + 6,
+        ox + 18, topY + 2,
+        ox + 10, topY + 12, bg);
+
+    // Lobe 2 (middle) — widest, points right
+    sprite.fillTriangle(
+        ox + 6, topY + 10,
+        ox + 30, topY + 12,
+        ox + 16, topY + 22,
+        color);
+
+    // Sinus 2
+    sprite.fillTriangle(
+        ox + 16, topY + 14,
+        ox + 22, topY + 10,
+        ox + 12, topY + 20, bg);
+
+    // Lobe 3 (lower)
+    sprite.fillTriangle(
+        ox + 8, topY + 20,
+        ox + 26, topY + 24,
+        ox + 14, topY + 30 + dy,
+        color);
+
+    // Left side lobes (smaller)
+    sprite.fillTriangle(
+        ox - 2, topY + 6,
+        ox - 12, topY + 4,
+        ox - 6, topY + 14, color);
+
+    sprite.fillTriangle(
+        ox - 2, topY + 14,
+        ox - 10, topY + 16,
+        ox - 4, topY + 24, color);
+
+    // Sinus on left
+    sprite.fillTriangle(
+        ox - 4, topY + 10,
+        ox - 8, topY + 8,
+        ox - 6, topY + 16, bg);
+
+    // Central midrib
+    sprite.drawLine(ox, topY + 3, ox + 12, topY + 28 + dy, highlight);
+
+    // Fenestrations
+    punchHole(ox + 18, topY + 8, 2, bg);
+    punchHole(ox + 20, topY + 16, 2, bg);
+    punchHole(ox + 16, topY + 26 + dy, 2, bg);
+
+    // Drip tip
+    sprite.fillTriangle(
+        ox + 12, topY + 28 + dy,
+        ox + 16, topY + 30 + dy,
+        ox + 10, topY + 34 + dy, color);
+}
+
+static void drawLeafJuvenile(int cx, int topY, uint16_t color,
+                              float sway, int droop, uint16_t highlight) {
+    int sw = (int)(sin(sway) * 3);
+    int dy = droop / 2;
+    int ox = cx + sw;
+
+    // Narrow unfurling leaf — simple pointed shape
+    sprite.fillTriangle(
+        ox, topY - 2 + dy,
+        ox - 4, topY + 10 + dy,
+        ox + 4, topY + 10 + dy,
+        color);
+
+    sprite.fillTriangle(
+        ox, topY + 8 + dy,
+        ox - 3, topY + 18 + dy,
+        ox + 3, topY + 18 + dy,
+        color);
+
+    // Vein
+    sprite.drawLine(ox, topY - 1 + dy, ox, topY + 16 + dy, highlight);
+}
+
+// ── Monstera plant render ────────────────────────────────────────
+
+static void drawMonsteraPlant(int cx, int plantTop, int plantBot,
+                               uint16_t leafColor, uint16_t stemCol,
+                               uint16_t highlight, uint16_t bg,
+                               float leaf1, float leaf2, float leaf3,
+                               int droop, Mood mood) {
+    currentStemColor = stemCol;
+
+    // Main stem (thick, dark)
+    sprite.fillRoundRect(cx - 3, plantTop + 12, 6, plantBot - plantTop - 12, 3, stemCol);
+
+    // Leaf petioles branch off main stem
+    sprite.drawLine(cx - 1, plantTop + 30, cx - 16, plantTop + 10 + droop/3, stemCol);
+    sprite.drawLine(cx + 1, plantTop + 25, cx + 16, plantTop + 8 + droop/3, stemCol);
+
+    // Leaves — drawn after stem so they overlay
+    drawLeafLeft(cx, plantTop, leafColor, bg, leaf1, droop, highlight);
+    drawLeafRight(cx, plantTop, leafColor, bg, leaf2, droop, highlight);
+    drawLeafJuvenile(cx, plantTop - 4, leafColor, leaf3, droop, highlight);
+
+    // Aerial roots (NO_PROBE)
+    if (mood == MOOD_NO_PROBE) {
+        sprite.drawLine(cx - 1, plantTop + 50, cx - 6, plantTop + 70, 0x6920);
+        sprite.drawLine(cx + 1, plantTop + 45, cx + 5, plantTop + 65, 0x6920);
+        sprite.drawLine(cx, plantTop + 55, cx + 4, plantTop + 72, 0x6920);
+    }
+}
+
+// ── Pot drawing ──────────────────────────────────────────────────
+
+static void drawPot(int cx, int topY, uint16_t potColor, uint16_t soilColor,
+                     int waterLevel) {
+    // Rim
+    sprite.fillRoundRect(cx - 30, topY, 60, 8, 3, potColor);
+    // Body
+    sprite.fillRoundRect(cx - 24, topY + 8, 48, 50, 4, potColor);
+    // Soil surface
+    sprite.fillRoundRect(cx - 22, topY + 6, 44, 6, 2, soilColor);
+
+    // Water level inside pot (for soggy / drowning)
+    if (waterLevel > 0) {
+        int potInnerTop = topY + 12;
+        int potInnerBot = topY + 56;
+        int potH = potInnerBot - potInnerTop;
+        int waterH = potH * waterLevel / 100;
+        int waterTop = potInnerBot - waterH;
+
+        // Water body
+        sprite.fillRoundRect(cx - 20, waterTop, 40, waterH, 2, 0x001F);
+
+        // Animated wavy surface
+        for (int x = cx - 18; x < cx + 18; x += 3) {
+            int wave = (int)(sin((x + frameCount * 2) * 0.2f) * 1.5f);
+            sprite.drawPixel(x, waterTop + wave, 0x3DEF);
+        }
+
+        // Small bubbles
+        if (waterLevel > 40) {
+            int bx1 = cx - 8 + (int)(sin(frameCount * 0.1f) * 6);
+            int by1 = waterTop + 4 + (int)(sin(frameCount * 0.15f) * 3);
+            sprite.fillCircle(bx1, by1, 1, 0x7BEF);
+            int bx2 = cx + 5 + (int)(cos(frameCount * 0.08f) * 5);
+            int by2 = waterTop + 8 + (int)(cos(frameCount * 0.12f) * 2);
+            sprite.fillCircle(bx2, by2, 1, 0x7BEF);
+        }
+    }
+}
+
+// ── Face drawing ─────────────────────────────────────────────────
+
+static void drawEyesHappy(int cx, int cy, bool closed, int lookX, int lookY) {
+    if (closed) {
+        sprite.drawLine(cx - 14, cy, cx - 6, cy, WHITE);
+        sprite.drawLine(cx + 6, cy, cx + 14, cy, WHITE);
+    } else {
+        sprite.fillCircle(cx - 10, cy, 5, WHITE);
+        sprite.fillCircle(cx + 10, cy, 5, WHITE);
+        sprite.fillCircle(cx - 10 + lookX, cy + lookY, 2, BLACK);
+        sprite.fillCircle(cx + 10 + lookX, cy + lookY, 2, BLACK);
+    }
+}
+
+static void drawMouthHappy(int cx, int cy, int phase) {
+    if (phase == 0) {
+        for (int i = -8; i <= 8; i++) {
+            int yOff = (abs(i) > 6) ? -1 : (abs(i) > 3 ? 0 : 1);
+            sprite.drawPixel(cx + i, cy + yOff, WHITE);
+            if (yOff > 0) sprite.drawPixel(cx + i, cy + yOff + 1, WHITE);
+        }
+    } else if (phase == 1) {
+        sprite.drawLine(cx - 3, cy, cx + 3, cy, WHITE);
+    } else if (phase == 2) {
+        sprite.drawCircle(cx, cy + 1, 3, WHITE);
+        sprite.fillCircle(cx, cy + 1, 1, BLACK);
+    } else {
+        sprite.fillEllipse(cx, cy + 1, 5, 4, WHITE);
+        sprite.fillEllipse(cx, cy + 1, 3, 2, BLACK);
+    }
+}
+
+static void drawEyesSad(int cx, int cy) {
+    sprite.fillCircle(cx - 10, cy - 1, 5, WHITE);
+    sprite.fillCircle(cx + 10, cy - 1, 5, WHITE);
+    sprite.fillCircle(cx - 10, cy - 1, 2, BLACK);
+    sprite.fillCircle(cx + 10, cy - 1, 2, BLACK);
+    sprite.drawLine(cx - 16, cy - 9, cx - 4, cy - 6, WHITE);
+    sprite.drawLine(cx + 4, cy - 6, cx + 16, cy - 9, WHITE);
+}
+
+static void drawMouthSad(int cx, int cy) {
+    for (int i = -8; i <= 8; i++) {
+        int yOff = (abs(i) > 6) ? 1 : (abs(i) > 3) ? 0 : -1;
+        sprite.drawPixel(cx + i, cy + yOff, WHITE);
+    }
+}
+
+static void drawEyesCold(int cx, int cy) {
+    sprite.drawLine(cx - 14, cy, cx - 6, cy, WHITE);
+    sprite.drawLine(cx + 6, cy, cx + 14, cy, WHITE);
+}
+
+static void drawMouthCold(int cx, int cy) {
+    sprite.drawCircle(cx, cy, 3, WHITE);
+}
+
+static void drawEyesHot(int cx, int cy) {
+    sprite.fillCircle(cx - 10, cy, 6, WHITE);
+    sprite.fillCircle(cx + 10, cy, 6, WHITE);
+    sprite.fillCircle(cx - 10, cy, 3, BLACK);
+    sprite.fillCircle(cx + 10, cy, 3, BLACK);
+}
+
+static void drawMouthHot(int cx, int cy) {
+    sprite.fillCircle(cx, cy + 3, 4, WHITE);
+    sprite.fillCircle(cx, cy + 3, 2, BLACK);
+}
+
+static void drawEyesSurprised(int cx, int cy) {
+    sprite.fillCircle(cx - 12, cy, 7, WHITE);
+    sprite.fillCircle(cx + 12, cy, 7, WHITE);
+    sprite.fillCircle(cx - 12, cy, 3, BLACK);
+    sprite.fillCircle(cx + 12, cy, 3, BLACK);
+}
+
+static void drawMouthSurprised(int cx, int cy) {
+    sprite.drawCircle(cx, cy + 5, 4, WHITE);
+}
+
+static void drawEyesNoProbe(int cx, int cy) {
+    sprite.drawLine(cx - 14, cy - 4, cx - 6, cy + 4, WHITE);
+    sprite.drawLine(cx - 6, cy - 4, cx - 14, cy + 4, WHITE);
+    sprite.drawLine(cx + 6, cy - 4, cx + 14, cy + 4, WHITE);
+    sprite.drawLine(cx + 14, cy - 4, cx + 6, cy + 4, WHITE);
+}
+
+static void drawMouthNoProbe(int cx, int cy) {
+    for (int i = -7; i <= 7; i++) {
+        int yOff = (i % 3 == 0) ? -1 : (i % 3 == 1) ? 1 : 0;
+        sprite.drawPixel(cx + i, cy + yOff, WHITE);
+    }
+}
+
+static void drawCheeks(int cx, int cy, uint16_t color) {
+    sprite.fillCircle(cx - 22, cy + 3, 4, color);
+    sprite.fillCircle(cx + 22, cy + 3, 4, color);
+}
+
+static void drawSweatDrop(int cx, int cy) {
+    sprite.fillCircle(cx + 26, cy - 6, 3, TFT_CYAN);
+    sprite.drawPixel(cx + 26, cy - 2, TFT_CYAN);
+}
+
+static void drawZzz(int cx, int topY) {
+    static unsigned long lastZ = 0;
+    static int zPhase = 0;
+    unsigned long now = millis();
+    if (now - lastZ > 800) {
+        lastZ = now;
+        zPhase = (zPhase + 1) % 3;
+    }
+    sprite.setTextSize(2);
+    sprite.setTextColor(DARKGREY);
+    for (int i = 0; i <= zPhase; i++) {
+        int x = cx + 18 + i * 12;
+        int y = topY - 10 - i * 14;
+        sprite.drawChar(x, y, 'Z', DARKGREY, BLACK, 2);
+    }
+    sprite.setTextSize(1);
+}
+
+static void drawHeart(int x, int y, int size, uint16_t color) {
+    sprite.fillCircle(x - size/3, y - size/4, size/3, color);
+    sprite.fillCircle(x + size/3, y - size/4, size/3, color);
+    sprite.fillTriangle(x - size/2, y, x + size/2, y, x, y + size/2, color);
+}
+
+static void drawBubble(int x, int y, const char* text) {
+    int len = strlen(text);
+    int w = len * 6 + 10;
+    sprite.fillRoundRect(x - w/2, y - 11, w, 22, 5, WHITE);
+    sprite.drawRoundRect(x - w/2, y - 11, w, 22, 5, DARKGREY);
+    sprite.setTextSize(1);
+    sprite.setTextColor(BLACK, WHITE);
+    sprite.setTextDatum(MC_DATUM);
+    sprite.drawString(text, x, y);
+    sprite.setTextDatum(TL_DATUM);
+}
+
+// ── Bottom data bar (always visible) ─────────────────────────────
+
+static void drawDataBar(const SensorData& data, int batteryPct, bool pirActive) {
+    int barY = DISP_H - 22;   // 22px from bottom
+    int barH = 20;
+    int sqW = 22;
+    int sqH = 16;
+    int gap = 3;
+    int totalW = 5 * sqW + 4 * gap;
+    int startX = (DISP_W - totalW) / 2;
+
+    // Semi-transparent dark strip behind the bar
+    sprite.fillRoundRect(startX - 2, barY - 2, totalW + 4, barH + 4, 4, 0x10A2);
+
+    sprite.setTextSize(1);
+    sprite.setTextDatum(MC_DATUM);
+
+    for (int i = 0; i < 5; i++) {
+        int x = startX + i * (sqW + gap);
+
+        // Square background
+        uint16_t sqBg = 0x2104;
+        uint16_t sqBorder = 0x4208;
+        sprite.fillRoundRect(x, barY, sqW, sqH, 3, sqBg);
+        sprite.drawRoundRect(x, barY, sqW, sqH, 3, sqBorder);
+
+        char buf[8];
+        const char* icon = "";
+
+        switch (i) {
+            case 0: // Temperature — thermometer icon
+                icon = "\x07";  // small dot above
+                if (data.dhtOK) snprintf(buf, sizeof(buf), "%d\xB0", (int)data.temperature);
+                else strcpy(buf, "--");
+                sprite.setTextColor(TFT_RED, sqBg);
+                break;
+            case 1: // Humidity — droplet
+                if (data.dhtOK) snprintf(buf, sizeof(buf), "%d%%", (int)data.humidity);
+                else strcpy(buf, "--");
+                sprite.setTextColor(TFT_CYAN, sqBg);
+                break;
+            case 2: // Soil pF
+                if (data.soilOK) snprintf(buf, sizeof(buf), "%u", data.moisturePF);
+                else strcpy(buf, "--");
+                sprite.setTextColor(0x87E0, sqBg);
+                break;
+            case 3: // Battery %
+                if (batteryPct >= 0) snprintf(buf, sizeof(buf), "%d%%", batteryPct);
+                else strcpy(buf, "--");
+                sprite.setTextColor(TFT_GREEN, sqBg);
+                break;
+            case 4: // PIR — drawn as circle below
+                break;
+        }
+
+        // PIR — show filled/unfilled circle inside the square
+        if (i == 4) {
+            if (pirActive) {
+                sprite.fillCircle(x + sqW / 2, barY + sqH / 2, 4, TFT_YELLOW);
+            } else {
+                sprite.drawCircle(x + sqW / 2, barY + sqH / 2, 4, DARKGREY);
+            }
+            // Label above
+            sprite.setTextSize(1);
+            sprite.setTextColor(0x6B6D, 0x10A2);
+            sprite.drawString("P", x + sqW / 2, barY - 5);
+            continue;
+        }
+
+        sprite.drawString(buf, x + sqW / 2, barY + sqH / 2 + 1);
+
+        // Tiny icon label above each square
+        sprite.setTextSize(1);
+        sprite.setTextColor(0x6B6D, 0x10A2);
+        const char* labels[] = {"T", "H", "S", "B"};
+        sprite.drawString(labels[i], x + sqW / 2, barY - 5);
+    }
+
+    sprite.setTextDatum(TL_DATUM);
+}
+
+// ── Full character render ────────────────────────────────────────
+
+static void drawCharacter(Mood mood, float temperature,
+                           const SensorData& data, int batteryPct, bool pirActive) {
+    int cx = DISP_W / 2;
+    int plantTop = 30;
+    int plantBot = 120;
+    int potTop = 125;
+    int faceY = 148;
+    int bounce = (int)monsteraBounceOffset;
+
+    // Background
+    drawBackground(mood, frameCount);
+
+    uint16_t plantColor = moodToPlantColor(mood);
+    uint16_t stemCol    = moodToStemColor(mood);
+    uint16_t highlight  = moodToHighlightColor(mood);
+    uint16_t potColor   = moodToPotColor(mood);
+    uint16_t soilColor  = 0x4208;
+    // Background colour for fenestration holes (darker than base)
+    uint16_t bg = sprite.color565(0x01, 0x12, 0x00);
+    if (mood == MOOD_SLEEPING) bg = 0x0008;
+    else if (mood == MOOD_HOT) bg = 0x2000;
+    else if (mood == MOOD_SOGGY) bg = 0x0010;
+    else if (mood == MOOD_COLD) bg = 0x2104;
+
+    // Water level for soggy mood (drowning)
+    int waterLevel = 0;
+    if (mood == MOOD_SOGGY) {
+        waterLevel = 55 + (int)(sin(frameCount * 0.05f) * 5); // 50-60% full, gently undulating
+    }
+
+    // Draw plant (skip when sleeping / in air)
+    if (mood != MOOD_SLEEPING) {
+        drawMonsteraPlant(cx, plantTop - bounce, plantBot - bounce,
+                          plantColor, stemCol, highlight, bg,
+                          monsteraLeaf1Phase, monsteraLeaf2Phase,
+                          monsteraLeaf3Phase, monsteraDroopOffset, mood);
+    }
+
+    drawPot(cx, potTop - bounce, potColor, soilColor, waterLevel);
+
+    // ── Mood face ────────────────────────────────────────────────
+
+    switch (mood) {
+        case MOOD_HAPPY:
+            drawEyesHappy(cx, faceY - bounce, eyesClosed, eyeLookX, eyeLookY);
+            drawMouthHappy(cx, faceY + 16 - bounce, mouthAnimPhase);
+            drawCheeks(cx, faceY + 14 - bounce, 0xF81F);
+            break;
+
+        case MOOD_THIRSTY:
+            drawEyesSad(cx, faceY - bounce);
+            drawMouthSad(cx, faceY + 16 - bounce);
+            // Wilted yellow leaf tip
+            sprite.fillEllipse(cx - 40 + (int)(sin(monsteraLeaf1Phase) * 5),
+                               56 + monsteraDroopOffset / 2 - bounce, 6, 4, 0xCFE0);
+            break;
+
+        case MOOD_SOGGY:
+            drawEyesSad(cx, faceY - bounce);
+            drawMouthSad(cx, faceY + 16 - bounce);
+            break;
+
+        case MOOD_COLD:
+            drawEyesCold(cx, faceY - bounce);
+            drawMouthCold(cx, faceY + 16 - bounce);
+            break;
+
+        case MOOD_HOT:
+            drawEyesHot(cx, faceY - bounce);
+            drawMouthHot(cx, faceY + 16 - bounce);
+            drawSweatDrop(cx, faceY - bounce);
+            // Steam wisps
+            for (int i = 0; i < 3; i++) {
+                if (steamY[i] > 0) {
+                    sprite.fillCircle(steamX[i], steamY[i] - bounce, 2, WHITE);
+                    sprite.fillCircle(steamX[i] + 2, steamY[i] - 3 - bounce, 1, WHITE);
+                }
+            }
+            break;
+
+        case MOOD_DRY_AIR:
+            drawEyesSad(cx, faceY - bounce);
+            drawMouthSad(cx, faceY + 16 - bounce);
+            break;
+
+        case MOOD_NO_PROBE:
+            drawEyesNoProbe(cx, faceY - bounce);
+            drawMouthNoProbe(cx, faceY + 16 - bounce);
+            break;
+
+        case MOOD_SURPRISED:
+            drawEyesSurprised(cx, faceY - bounce);
+            drawMouthSurprised(cx, faceY + 16 - bounce);
+            break;
+
+        case MOOD_SLEEPING:
+            sprite.drawLine(cx - 14, faceY - bounce, cx - 6, faceY - bounce, WHITE);
+            sprite.drawLine(cx + 6, faceY - bounce, cx + 14, faceY - bounce, WHITE);
+            drawZzz(cx, faceY - bounce);
+            break;
+    }
+
+    // ── Speech bubble ────────────────────────────────────────────
+
+    if (bubbleActive) {
+        drawBubble(cx + 35, plantTop + 5, bubbleSymbol);
+    }
+
+    // ── Idle event overlay ───────────────────────────────────────
+
+    if (idleEventActive) {
+        unsigned long elapsed = millis() - idleEventStart;
+        if (elapsed > 2000) {
+            idleEventActive = false;
+        } else if (currentIdleEvent == IDLE_YAWN) {
+            sprite.fillEllipse(cx, faceY + 18 - bounce, 6, 5, WHITE);
+            sprite.fillEllipse(cx, faceY + 18 - bounce, 4, 3, BLACK);
+        } else if (currentIdleEvent == IDLE_STRETCH) {
+            sprite.drawLine(cx - 30, faceY - 10 - bounce, cx - 36, faceY - 18 - bounce, WHITE);
+            sprite.drawLine(cx + 30, faceY - 10 - bounce, cx + 36, faceY - 18 - bounce, WHITE);
+        }
+    }
+
+    // ── Water calibration animation ──────────────────────────────
+
+    if (waterAnimActive) {
+        unsigned long elapsed = millis() - waterAnimStart;
+        if (elapsed > 1200) {
+            waterAnimActive = false;
+        } else {
+            for (int i = 0; i < 5; i++) {
+                unsigned long dropStart = i * 180;
+                if (elapsed < dropStart) continue;
+                unsigned long dropAge = elapsed - dropStart;
+                if (dropAge > 800) continue;
+                int dx = cx - 16 + i * 8 + (int)(sin(dropAge * 0.015f + i * 1.5f) * 3);
+                int dy = plantTop + 35 - (int)(dropAge * 0.04f) - bounce;
+                sprite.fillCircle(dx, dy, 2, TFT_CYAN);
+                sprite.drawPixel(dx, dy + 3, TFT_CYAN);
+            }
+        }
+    }
+
+    // ── Always-visible data bar at bottom ────────────────────────
+
+    drawDataBar(data, batteryPct, pirActive);
+
+    // ── Calibration / mode flash overlay ─────────────────────────
+
+    if (calibTextActive) {
+        unsigned long elapsed = millis() - calibTextStart;
+        if (elapsed > 2000) {
+            calibTextActive = false;
+        } else if (((elapsed / 200) % 2) == 0) {
+            int bannerY = DISP_H / 2 - 24;
+            sprite.fillRoundRect(4, bannerY, DISP_W - 8, 32, 6, BLACK);
+            sprite.drawRoundRect(4, bannerY, DISP_W - 8, 32, 6, TFT_YELLOW);
+            sprite.setTextSize(2);
+            sprite.setTextColor(TFT_YELLOW, BLACK);
+            sprite.setTextDatum(MC_DATUM);
+            sprite.drawString(calibTextBuf, DISP_W / 2, bannerY + 16);
+            sprite.setTextDatum(TL_DATUM);
+            sprite.setTextSize(1);
+        }
+    }
+
+    if (modeFlashActive) {
+        unsigned long elapsed = millis() - modeFlashStart;
+        if (elapsed > 2000) {
+            modeFlashActive = false;
+        } else if (((elapsed / 200) % 2) == 0) {
+            const char* label = "";
+            uint16_t color = WHITE;
+            switch (lastModeShown) {
+                case MODE_ALWAYS_ON: label = "ALWAYS ON"; color = TFT_GREEN;  break;
+                case MODE_SLEEP:     label = "AUTO SLEEP"; color = TFT_YELLOW; break;
+            }
+            int bannerY = DISP_H / 2 - 24;
+            sprite.fillRoundRect(4, bannerY, DISP_W - 8, 32, 6, BLACK);
+            sprite.drawRoundRect(4, bannerY, DISP_W - 8, 32, 6, color);
+            sprite.setTextSize(2);
+            sprite.setTextColor(color, BLACK);
+            sprite.setTextDatum(MC_DATUM);
+            sprite.drawString(label, DISP_W / 2, bannerY + 16);
+            sprite.setTextDatum(TL_DATUM);
+            sprite.setTextSize(1);
+        }
+    }
+
+    // ── Bounce decay ─────────────────────────────────────────────
+
+    if (monsteraBounceOffset > 0.5f) {
+        monsteraBounceOffset *= 0.85f;
+    } else {
+        monsteraBounceOffset = 0;
+    }
+}
+
+// ── Public API ───────────────────────────────────────────────────
+
+void Tamagotchi::begin() {
+    ledcAttach(BUZZER_PIN, 2000, 8);
+    ledcWrite(BUZZER_PIN, 0);
+
+    sprite.createSprite(DISP_W, DISP_H);
+    sprite.setTextDatum(TL_DATUM);
+
+    currentMood = MOOD_HAPPY;
+    lastMood = MOOD_HAPPY;
+}
+
+void Tamagotchi::update(const SensorData& data) {
+    unsigned long now = millis();
+
+    if (surpriseActive && (now - surpriseStart > SURPRISE_DURATION_MS)) {
+        surpriseActive = false;
+    }
+
+    Mood newMood;
+    if (surpriseActive) {
+        newMood = MOOD_SURPRISED;
+    } else {
+        newMood = calcMood(data);
+    }
+
+    if (newMood != currentMood) {
+        lastMood = currentMood;
+        currentMood = newMood;
+        playChime(currentMood);
+        talking = true;
+        mouthAnimPhase = 1;
+        mouthAnimTimer = now;
+    }
+
+    // Eye blink
+    if (now - lastBlinkTime > BLINK_INTERVAL_MS) {
+        eyesClosed = true;
+        lastBlinkTime = now;
+    } else if (eyesClosed && (now - lastBlinkTime > 150)) {
+        eyesClosed = false;
+    }
+
+    // ── Monstera leaf animation ──────────────────────────────────
+
+    float swaySpeed = 0.08f;
+    float swayAmpTarget = 5.0f;
+
+    switch (currentMood) {
+        case MOOD_HAPPY:
+            swayAmpTarget = 5.0f;
+            monsteraTargetDroop = 0;
+            break;
+        case MOOD_THIRSTY:
+            swaySpeed = 0.04f;
+            swayAmpTarget = 2.0f;
+            monsteraTargetDroop = 8;
+            break;
+        case MOOD_SOGGY:
+            swaySpeed = 0.05f;
+            swayAmpTarget = 3.0f;
+            monsteraTargetDroop = 6;
+            break;
+        case MOOD_COLD:
+            swaySpeed = 0.5f;
+            swayAmpTarget = 1.0f;
+            monsteraTargetDroop = 0;
+            break;
+        case MOOD_HOT:
+            swaySpeed = 0.12f;
+            swayAmpTarget = 3.0f;
+            monsteraTargetDroop = 12;
+            break;
+        case MOOD_DRY_AIR:
+            swaySpeed = 0.06f;
+            swayAmpTarget = 2.0f;
+            monsteraTargetDroop = 4;
+            break;
+        case MOOD_NO_PROBE:
+            swaySpeed = 0.02f;
+            swayAmpTarget = 1.0f;
+            monsteraTargetDroop = 15;
+            break;
+        case MOOD_SURPRISED:
+            swaySpeed = 0.15f;
+            swayAmpTarget = 8.0f;
+            monsteraTargetDroop = 0;
+            break;
+        case MOOD_SLEEPING:
+            swaySpeed = 0.03f;
+            swayAmpTarget = 2.0f;
+            monsteraTargetDroop = 3;
+            break;
+    }
+
+    monsteraSwayAmp += (swayAmpTarget - monsteraSwayAmp) * 0.1f;
+    monsteraLeaf1Phase += swaySpeed;
+    monsteraLeaf2Phase += swaySpeed * 0.75f;
+    monsteraLeaf3Phase += swaySpeed * 1.2f;
+
+    monsteraDroopOffset += (monsteraTargetDroop - monsteraDroopOffset) / 10;
+
+    // ── Steam wisps (hot) ────────────────────────────────────────
+
+    if (currentMood == MOOD_HOT) {
+        if (now - lastSteamSpawn > 800) {
+            lastSteamSpawn = now;
+            for (int i = 0; i < 3; i++) {
+                if (steamY[i] < 0) {
+                    steamX[i] = DISP_W / 2 - 15 + i * 15 + random(-5, 5);
+                    steamY[i] = 25 + random(0, 15);
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            if (steamY[i] > 0) {
+                steamY[i] -= 2;
+                steamX[i] += (random(0, 3) - 1);
+                if (steamY[i] < 5) steamY[i] = -1;
+            }
+        }
+    } else {
+        for (int i = 0; i < 3; i++) steamY[i] = -1;
+    }
+
+    // ── Idle animations ──────────────────────────────────────────
+
+    if (talking) {
+        if (now - mouthAnimTimer > 250) {
+            mouthAnimTimer = now;
+            mouthAnimPhase++;
+            if (mouthAnimPhase > 3) {
+                mouthAnimPhase = 0;
+                talking = false;
+            }
+        }
+    } else if (currentMood == MOOD_HAPPY) {
+        if (now - mouthAnimTimer > 4000) {
+            mouthAnimTimer = now;
+            if (random(0, 100) < 30) {
+                talking = true;
+                mouthAnimPhase = 1;
+            }
+        }
+    }
+
+    if (now - eyeLookTimer > 3000 + random(0, 2000)) {
+        eyeLookTimer = now;
+        eyeLookX = random(-2, 3);
+        eyeLookY = random(-1, 2);
+    }
+
+    if (!bubbleActive && !idleEventActive) {
+        if (now - lastBubbleTime > 8000 && random(0, 100) < 2) {
+            lastBubbleTime = now;
+            bubbleActive = true;
+            bubbleStart = now;
+            switch (currentMood) {
+                case MOOD_HAPPY:    strcpy(bubbleSymbol, "~"); break;
+                case MOOD_THIRSTY:  strcpy(bubbleSymbol, "?"); break;
+                case MOOD_SOGGY:    strcpy(bubbleSymbol, "!"); break;
+                case MOOD_COLD:     strcpy(bubbleSymbol, "*"); break;
+                case MOOD_HOT:      strcpy(bubbleSymbol, "!"); break;
+                case MOOD_SLEEPING: strcpy(bubbleSymbol, "z"); break;
+                case MOOD_DRY_AIR:  strcpy(bubbleSymbol, "~"); break;
+                default:            strcpy(bubbleSymbol, "~"); break;
+            }
+        }
+    }
+    if (bubbleActive && now - bubbleStart > 2500) {
+        bubbleActive = false;
+    }
+
+    if (!idleEventActive && !bubbleActive && !talking) {
+        if (now > nextIdleEventTime) {
+            nextIdleEventTime = now + 30000 + random(0, 40000);
+            idleEventActive = true;
+            idleEventStart = now;
+            int r = random(0, 3);
+            currentIdleEvent = (r == 0) ? IDLE_YAWN :
+                               (r == 1) ? IDLE_STRETCH : IDLE_SNEEZE;
+        }
+    }
+    if (idleEventActive && now - idleEventStart > 2000) {
+        idleEventActive = false;
+        currentIdleEvent = IDLE_NONE;
+    }
+
+    // ── Render ───────────────────────────────────────────────────
+
+    if (now - lastFrameTime < 200) return;
+    lastFrameTime = now;
+    frameCount++;
+
+    bool pirNow = digitalRead(PIR_PIN);
+    drawCharacter(currentMood, data.temperature, data,
+                  Power::getBatteryLevel(), pirNow);
+
+    sprite.pushSprite(&M5.Display, 0, 0);
+}
+
+void Tamagotchi::showModeChange(Mode mode) {
+    lastModeShown = mode;
+    modeFlashStart = millis();
+    modeFlashActive = true;
+}
+
+void Tamagotchi::onPIRWake() {
+    surpriseActive = true;
+    surpriseStart = millis();
+    currentMood = MOOD_SURPRISED;
+    monsteraBounceOffset = 8.0f;
+    playChime(MOOD_SURPRISED);
+}
+
+void Tamagotchi::startWaterAnim() {
+    waterAnimActive = true;
+    waterAnimStart = millis();
+}
+
+void Tamagotchi::triggerTalking() {
+    talking = true;
+    mouthAnimPhase = 1;
+    mouthAnimTimer = millis();
+}
+
+void Tamagotchi::showCalibrationText(const char* text) {
+    strncpy(calibTextBuf, text, sizeof(calibTextBuf) - 1);
+    calibTextBuf[sizeof(calibTextBuf) - 1] = '\0';
+    calibTextActive = true;
+    calibTextStart = millis();
+}
+
+Mood Tamagotchi::getCurrentMood() {
+    return currentMood;
+}
