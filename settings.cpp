@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "config.h"   // use SOIL_*_DEFAULT from config.h
 
 static RTC_DATA_ATTR Mode savedMode = MODE_ALWAYS_ON;
 static RTC_DATA_ATTR bool savedSilent = false;   // true = quiet (no beeps)
@@ -6,15 +7,11 @@ static RTC_DATA_ATTR uint8_t savedDryCal = 0;   // 0 = uninitialized
 static RTC_DATA_ATTR uint8_t savedWetCal = 0;
 static RTC_DATA_ATTR uint8_t savedAirThresh = 0;
 
-#define DEFAULT_DRY_CAL     8
-#define DEFAULT_WET_CAL     12
-#define DEFAULT_AIR_THRESH  7
-
 void Settings::begin() {
     if (savedDryCal == 0 || savedWetCal == 0) {
-        savedDryCal = DEFAULT_DRY_CAL;
-        savedWetCal = DEFAULT_WET_CAL;
-        savedAirThresh = DEFAULT_AIR_THRESH;
+        savedDryCal = SOIL_DRY_DEFAULT;
+        savedWetCal = SOIL_WET_DEFAULT;
+        savedAirThresh = SOIL_AIR_DEFAULT;
     }
     Serial.printf("Mode: %d | Cal: dry=%d wet=%d air=%d\n",
                   savedMode, savedDryCal, savedWetCal, savedAirThresh);
@@ -85,9 +82,9 @@ void Settings::calibrateAir(uint8_t pF) {
 }
 
 void Settings::resetCalibration() {
-    savedDryCal = DEFAULT_DRY_CAL;
-    savedWetCal = DEFAULT_WET_CAL;
-    savedAirThresh = DEFAULT_AIR_THRESH;
+    savedDryCal = SOIL_DRY_DEFAULT;
+    savedWetCal = SOIL_WET_DEFAULT;
+    savedAirThresh = SOIL_AIR_DEFAULT;
     Serial.printf("Cal reset: dry=%u wet=%u air=%u\n",
                   savedDryCal, savedWetCal, savedAirThresh);
 }
