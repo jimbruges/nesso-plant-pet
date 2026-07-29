@@ -21,11 +21,16 @@
 
 // ── Timing (ms) ──────────────────────────────────────────────────
 #define SENSOR_READ_INTERVAL   2000   // DHT needs 2s between reads
-#define INACTIVITY_TIMEOUT     10000  // 10 s before sleep in MODE_SLEEP
+#define INACTIVITY_TIMEOUT     10000  // 10 s before sleep in PIR modes
 #define CHIME_COOLDOWN_MS      800    // debounce only; state changes always beep
 #define KEY1_DOUBLE_CLICK_MS   350    // window to detect a KEY1 double-click
 #define BLINK_INTERVAL_MS      4000   // eye blink period
 #define SURPRISE_DURATION_MS   1500   // how long surprise lasts
+
+// ── Zigbee (seconds) ─────────────────────────────────────────────
+#define ZIGBEE_REPORT_INTERVAL_S         3600   // report every 1 hour (deep sleep timer)
+#define ZIGBEE_ACTIVE_REPORT_INTERVAL_S  30     // report every 30 s while awake
+#define ZIGBEE_MIN_REPORT_GAP_MS         300000 // 5 min minimum between PIR reports
 
 // ── Display layout ───────────────────────────────────────────────
 #define DISP_W       135

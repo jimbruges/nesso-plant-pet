@@ -17,7 +17,7 @@ static bool calibTextActive = false;
 static unsigned long calibTextStart = 0;
 static char calibTextBuf[16] = "";
 
-static Mode  lastModeShown = MODE_ALWAYS_ON;
+static Mode  lastModeShown = MODE_PIR_AUDIO;
 static unsigned long modeFlashStart = 0;
 static bool  modeFlashActive = false;
 
@@ -33,6 +33,40 @@ static unsigned long lastSteamSpawn = 0;
 
 static M5Canvas sprite(&M5.Display);
 
+// Monstera animation state
+static float monsteraLeaf1Phase = 0.0f;
+static float monsteraLeaf2Phase = 0.7f;
+static float monsteraLeaf3Phase = 1.4f;
+static int   monsteraDroopOffset = 0;
+static int   monsteraTargetDroop = 0;
+static float monsteraSwayAmp = 5.0f;
+static float monsteraBounceOffset = 0.0f;
+
+// Idle animation state
+static int mouthAnimPhase = 0;
+static unsigned long mouthAnimTimer = 0;
+static int eyeLookX = 0;
+static int eyeLookY = 0;
+static unsigned long eyeLookTimer = 0;
+static bool talking = false;
+
+// Spoken line (anthropomorphic speech shown on mood change)
+static bool speechActive = false;
+static unsigned long speechStart = 0;
+static unsigned long speechDur = 0;
+static char speechText[32] = "";
+
+// Periodic "talking" while awake in a steady state
+static unsigned long lastChatterTime = 0;
+static unsigned long chatterInterval = 20000;
+
+// Random idle events
+static bool idleEventActive = false;
+static unsigned long idleEventStart = 0;
+static unsigned long nextIdleEventTime = 0;
+enum IdleEvent { IDLE_NONE, IDLE_YAWN, IDLE_SNEEZE, IDLE_STRETCH };
+static IdleEvent currentIdleEvent = IDLE_NONE;
+
 // ── Colour helpers ───────────────────────────────────────────────
 
 static uint16_t moodToPlantColor(Mood mood) {
@@ -46,8 +80,8 @@ static uint16_t moodToPlantColor(Mood mood) {
         case MOOD_NO_PROBE:  return 0x8200;
         case MOOD_SURPRISED: return 0xFFE0;
         case MOOD_SLEEPING:  return 0x0320;
+        default:             return 0x04E0;
     }
-    return 0x04E0;
 }
 
 static uint16_t moodToStemColor(Mood mood) {
@@ -61,8 +95,8 @@ static uint16_t moodToStemColor(Mood mood) {
         case MOOD_NO_PROBE:  return 0x4A49;
         case MOOD_SURPRISED: return 0x8300;
         case MOOD_SLEEPING:  return 0x0280;
+        default:             return 0x0320;
     }
-    return 0x0320;
 }
 
 static uint16_t moodToHighlightColor(Mood mood) {
@@ -87,8 +121,8 @@ static uint16_t moodToPotColor(Mood mood) {
         case MOOD_NO_PROBE:  return 0x4A49;
         case MOOD_SURPRISED: return 0xA140;
         case MOOD_SLEEPING:  return 0x6920;
+        default:             return 0xA140;
     }
-    return 0xA140;
 }
 
 // ── 8-bit animated background (lava lamp) ────────────────────────
@@ -188,7 +222,8 @@ static void babble(int baseFreq, int syllables, bool rising, int gap) {
 }
 
 static void playChime(Mood mood) {
-    if (Settings::isSilent()) return;          // SILENT mode: no sound at all
+    Mode m = Settings::getMode();
+    if (m == MODE_PIR_MUTE || m == MODE_ALWAYS_ON_MUTE) return;
     unsigned long now = millis();
     if (now - lastChimeTime < CHIME_COOLDOWN_MS && mood != MOOD_SURPRISED) return;
     lastChimeTime = now;
@@ -735,13 +770,16 @@ static void drawCharacter(Mood mood, float temperature,
     // Background
     drawBackground(mood, frameCount);
 
-    // Persistent mute indicator (top-left) when in SILENT mode.
-    if (Settings::isSilent()) {
-        int mx = 6, my = 8;
-        sprite.fillTriangle(mx, my - 3, mx, my + 3, mx + 4, my, TFT_RED);
-        sprite.fillRect(mx + 4, my - 2, 2, 4, TFT_RED);
-        sprite.drawLine(mx + 8, my - 4, mx + 12, my + 4, TFT_RED);
-        sprite.drawLine(mx + 12, my - 4, mx + 8, my + 4, TFT_RED);
+    // Persistent mute indicator (top-left) when in muted mode.
+    {
+        Mode m = Settings::getMode();
+        if (m == MODE_PIR_MUTE || m == MODE_ALWAYS_ON_MUTE) {
+            int mx = 6, my = 8;
+            sprite.fillTriangle(mx, my - 3, mx, my + 3, mx + 4, my, TFT_RED);
+            sprite.fillRect(mx + 4, my - 2, 2, 4, TFT_RED);
+            sprite.drawLine(mx + 8, my - 4, mx + 12, my + 4, TFT_RED);
+            sprite.drawLine(mx + 12, my - 4, mx + 8, my + 4, TFT_RED);
+        }
     }
 
     uint16_t plantColor = moodToPlantColor(mood);
@@ -901,23 +939,32 @@ static void drawCharacter(Mood mood, float temperature,
             modeFlashActive = false;
         } else if (((elapsed / 200) % 2) == 0) {
             const char* label = "";
+            const char* sub = "";
             uint16_t color = WHITE;
             switch (lastModeShown) {
-                case MODE_ALWAYS_ON: label = "ALWAYS ON"; color = TFT_GREEN;  break;
-                case MODE_SLEEP:     label = "AUTO SLEEP"; color = TFT_YELLOW; break;
+                case MODE_PIR_AUDIO:       label = "PIR + AUDIO";  color = TFT_GREENYELLOW; break;
+                case MODE_PIR_MUTE:        label = "PIR + MUTE";   color = TFT_YELLOW; break;
+                case MODE_ALWAYS_ON_AUDIO: label = "ALWAYS ON";    color = TFT_GREEN;  break;
+                case MODE_ALWAYS_ON_MUTE:  label = "ALWAYS ON";    color = TFT_ORANGE; break;
+                case MODE_ZIGBEE_ONLY:     label = "ZIGBEE ONLY";  color = TFT_CYAN; sub = "1hr sleep report"; break;
             }
-            bool muted = Settings::isSilent();
             int bannerY = DISP_H / 2 - 28;
-            int bannerH = 40;
+            int bannerH = sub[0] ? 52 : 40;
             sprite.fillRoundRect(4, bannerY, DISP_W - 8, bannerH, 6, BLACK);
             sprite.drawRoundRect(4, bannerY, DISP_W - 8, bannerH, 6, color);
             sprite.setTextDatum(MC_DATUM);
             sprite.setTextSize(2);
             sprite.setTextColor(color, BLACK);
-            sprite.drawString(label, DISP_W / 2, bannerY + 14);
+            sprite.drawString(label, DISP_W / 2, bannerY + (sub[0] ? 12 : 14));
             sprite.setTextSize(1);
+            if (sub[0]) {
+                sprite.setTextColor(DARKGREY, BLACK);
+                sprite.drawString(sub, DISP_W / 2, bannerY + 32);
+            }
+            int mutedY = sub[0] ? bannerY + 44 : bannerY + 32;
+            bool muted = (lastModeShown == MODE_PIR_MUTE || lastModeShown == MODE_ALWAYS_ON_MUTE);
             sprite.setTextColor(muted ? TFT_RED : TFT_GREEN, BLACK);
-            sprite.drawString(muted ? "MUTED" : "SOUND ON", DISP_W / 2, bannerY + 32);
+            sprite.drawString(muted ? "MUTED" : "SOUND ON", DISP_W / 2, mutedY);
             sprite.setTextDatum(TL_DATUM);
             sprite.setTextSize(1);
         }
@@ -1175,7 +1222,10 @@ void Tamagotchi::onPIRWake() {
     surpriseStart = millis();
     currentMood = MOOD_SURPRISED;
     monsteraBounceOffset = 8.0f;
-    if (!Settings::isSilent()) setSpeech(pickSpeech(MOOD_SURPRISED), 2500);
+    Mode m = Settings::getMode();
+    if (m != MODE_PIR_MUTE && m != MODE_ALWAYS_ON_MUTE) {
+        setSpeech(pickSpeech(MOOD_SURPRISED), 2500);
+    }
     playChime(MOOD_SURPRISED);
 }
 
