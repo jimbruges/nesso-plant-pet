@@ -28,10 +28,11 @@ A Monstera plant character for the Nesso N1 that reacts to real soil moisture, t
 
 | Button | Action |
 |--------|--------|
-| KEY1 short press (<2s) | Calibrate wet — water droplets animation |
-| KEY1 double-click | Calibrate air — "AIR CAL" flash (probe in air, not in soil) |
-| KEY1 long press (2-5s) | Calibrate dry — "DRY CAL" flash |
-| KEY1 very long press (>5s) | Reset calibration — "RESET CAL" flash |
+| KEY1 single tap | Wake screen (no calibration) |
+| KEY1 hold 0.5–2s | Calibrate wet — water droplets animation |
+| KEY1 double tap | Calibrate air — "AIR CAL" flash (probe in air, not in soil) |
+| KEY1 triple tap | Calibrate dry — "DRY CAL" flash |
+| KEY1 hold >5s | Reset calibration — "RESET CAL" flash |
 | KEY2 short press (<5s) | Cycle display modes |
 | KEY2 long press (>5s) | Zigbee factory reset |
 
@@ -61,10 +62,10 @@ The soil sensor reads capacitance in picofarads (pF). Different soils and probe 
 ### How to calibrate
 
 1. **Wait 20 seconds** after watering before calibrating wet
-2. **Short press KEY1** — calibrates the current reading as "wet soil". Water droplets will appear on screen.
-3. **Double-click KEY1** — calibrates the current reading as "in air" (probe out of soil). "AIR CAL" will flash on screen. Use this when the sensor is sitting in open air so the plant correctly shows its sleeping/air state.
-4. **Long press KEY1** (hold 2-5s) — calibrates the current reading as "dry soil". "DRY CAL" will flash on screen.
-5. **Very long press KEY1** (hold >5s) — resets to factory defaults. "RESET CAL" will flash on screen.
+2. **Hold KEY1 0.5–2s** — calibrates the current reading as "wet soil". Water droplets will appear on screen.
+3. **Double tap KEY1** — calibrates the current reading as "in air" (probe out of soil). "AIR CAL" will flash on screen. Use this when the sensor is sitting in open air so the plant correctly shows its sleeping/air state.
+4. **Triple tap KEY1** — calibrates the current reading as "dry soil". "DRY CAL" will flash on screen.
+5. **Hold KEY1 >5s** — resets to factory defaults. "RESET CAL" will flash on screen.
 
 ### When to recalibrate
 

@@ -16,7 +16,6 @@ void Display::showSplash() {
     M5.Display.setTextSize(1);
     M5.Display.setTextColor(DARKGREY);
     M5.Display.drawString("nesso n1", DISP_W / 2, DISP_H / 2 + 36);
-    delay(1500);
 }
 
 void Display::showZigbeeOnly() {

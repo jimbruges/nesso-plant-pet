@@ -20,8 +20,13 @@ bool Power::isWakingFromSleep() {
 void Power::enterDeepSleep() {
     Sensors::setGrovePower(Wire, false);
     M5.Display.sleep();
-    Serial.println("Entering deep sleep");
 
+    // Wait for PIR pin to go LOW before sleeping, to avoid immediate re-wake
+    // while the sensor's hold time is still active.
+    Serial.println("Waiting for PIR to clear...");
+    while (digitalRead(PIR_PIN)) delay(50);
+
+    Serial.println("Entering deep sleep");
     esp_sleep_enable_ext1_wakeup(1ULL << PIR_PIN, ESP_EXT1_WAKEUP_ANY_HIGH);
     esp_deep_sleep_start();
 }
@@ -29,8 +34,11 @@ void Power::enterDeepSleep() {
 void Power::enterDeepSleepWithTimer(uint32_t seconds) {
     Sensors::setGrovePower(Wire, false);
     M5.Display.sleep();
-    Serial.printf("Deep sleep %us (timer + PIR)\n", seconds);
 
+    Serial.println("Waiting for PIR to clear...");
+    while (digitalRead(PIR_PIN)) delay(50);
+
+    Serial.printf("Deep sleep %us (timer + PIR)\n", seconds);
     esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL);
     esp_sleep_enable_ext1_wakeup(1ULL << PIR_PIN, ESP_EXT1_WAKEUP_ANY_HIGH);
     esp_deep_sleep_start();

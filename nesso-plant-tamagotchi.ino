@@ -47,6 +47,7 @@ static ZigbeeTempSensor    zbTempSensor    = ZigbeeTempSensor(ZB_TEMP_EP);
 static ZigbeePressureSensor zbPressureSensor = ZigbeePressureSensor(ZB_PRESSURE_EP);
 
 static bool             zbInitialized = false;
+static bool             zbBattReportingConfigured = false;
 static unsigned long    lastZigbeeReport = 0;
 static RTC_DATA_ATTR unsigned long rtcLastZigbeeReport = 0;
 
@@ -88,52 +89,7 @@ static void zigbeeBegin() {
         ESP.restart();
     }
 
-    Serial.println("Zigbee: joining network");
-    unsigned long t0 = millis();
-    while (!Zigbee.connected()) {
-        if (millis() - t0 > ZB_JOIN_TIMEOUT_MS) {
-            Serial.println("Zigbee: join timeout");
-            return;
-        }
-        Serial.print(".");
-        delay(200);
-    }
-    Serial.println("\nZigbee: connected");
-
-    zbInitialized = true;
-    lastZigbeeReport = millis();
-
-    // Wait for coordinator to send ZDO Bind Requests for all clusters
-    // (Power Config, Temp, Humidity need binding for reports to work)
-    Serial.println("Zigbee: waiting for bind requests (20s)...");
-    delay(20000);
-    Serial.println("Zigbee: bind window complete");
-
-    // Configure automatic battery reporting (Power Config cluster 0x0001,
-    // attribute 0x0021). This ensures the coordinator receives periodic
-    // battery reports even if manual report commands aren't processed.
-    esp_zb_zcl_reporting_info_t batt_reporting;
-    memset(&batt_reporting, 0, sizeof(batt_reporting));
-    batt_reporting.direction = ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV;
-    batt_reporting.ep = ZB_TEMP_EP;
-    batt_reporting.cluster_id = ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG;
-    batt_reporting.cluster_role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE;
-    batt_reporting.attr_id = 0x0021;  // BatteryPercentageRemaining
-    batt_reporting.u.send_info.min_interval = 0;
-    batt_reporting.u.send_info.max_interval = ZIGBEE_ACTIVE_REPORT_INTERVAL_S;
-    batt_reporting.u.send_info.def_min_interval = 0;
-    batt_reporting.u.send_info.def_max_interval = ZIGBEE_ACTIVE_REPORT_INTERVAL_S;
-    batt_reporting.u.send_info.delta.u16 = 1;  // report on any change
-    batt_reporting.dst.profile_id = ESP_ZB_AF_HA_PROFILE_ID;
-    batt_reporting.manuf_code = ESP_ZB_ZCL_ATTR_NON_MANUFACTURER_SPECIFIC;
-    esp_err_t batt_ret = esp_zb_zcl_update_reporting_info(&batt_reporting);
-    Serial.printf("Zigbee: battery reporting config %s (err=%d)\n",
-                  batt_ret == ESP_OK ? "OK" : "FAIL", batt_ret);
-
-    Serial.println("Zigbee: sending initial report...");
-    lastReading = Sensors::read();
-    int batt = Power::getBatteryLevel();
-    zigbeeSendReport(lastReading, batt);
+    Serial.println("Zigbee: joining network (non-blocking)...");
 }
 
 static void zigbeeSendReport(const SensorData& data, int batteryPct) {
@@ -192,9 +148,9 @@ void setup() {
     Tamagotchi::begin();
     Display::begin();
 
-    // Only show splash on PIR wake or first boot (not timer wake)
-    if (wokeFromPIR || !Power::isWakingFromSleep()) {
-        if (currentMode == MODE_ZIGBEE_ONLY && !Power::isWakingFromSleep()) {
+    // Only show splash on first boot (not PIR wake or timer wake)
+    if (!Power::isWakingFromSleep()) {
+        if (currentMode == MODE_ZIGBEE_ONLY) {
             // Initial boot in Zigbee Only — show info then sleep
             Display::begin();
             Display::showZigbeeOnly();
@@ -211,6 +167,13 @@ void setup() {
             Display::showSplash();
             screenActive = true;
         }
+    } else {
+        // PIR or timer wake — skip splash, go straight to UI
+        M5.Display.fillScreen(BLACK);
+        screenActive = true;
+        // Draw first frame immediately with last known sensor data
+        lastReading = Sensors::read();
+        Tamagotchi::update(lastReading);
     }
 
     // Zigbee is always on when compiled with ZigbeeMode=ed
@@ -225,21 +188,15 @@ void setup() {
     lastSensorRead = 0;
 
     Serial.println("Plant Tamagotchi ready.");
-
-    // After timer wake in any mode with deep sleep, send report then sleep again
-    if (Power::isWakingFromSleep() && !wokeFromPIR) {
-        if (currentMode == MODE_ZIGBEE_ONLY) {
-            Serial.println("Timer wake in Zigbee Only — reporting and sleeping");
-            Power::enterDeepSleepTimerOnly(ZIGBEE_REPORT_INTERVAL_S);
-        } else if (currentMode == MODE_PIR_AUDIO || currentMode == MODE_PIR_MUTE) {
-            Serial.println("Timer wake in PIR mode — reporting and sleeping");
-            Power::enterDeepSleepWithTimer(ZIGBEE_REPORT_INTERVAL_S);
-        }
-    }
 }
 
 static void handleButton() {
     // KEY1 / BtnA — calibration
+    // Hold >5s  = reset calibration
+    // Hold 0.5–2s = calibrate wet
+    // Triple tap = calibrate dry
+    // Double tap = calibrate air
+    // Single tap = wake screen only (no calibration)
     if (M5.BtnA.wasPressed()) {
         btnAPressStart = millis();
         btnAHeld = true;
@@ -250,21 +207,24 @@ static void handleButton() {
         unsigned long duration = millis() - btnAPressStart;
 
         if (duration > 5000) {
+            // Hold >5s — reset calibration
             Settings::resetCalibration();
             Tamagotchi::showCalibrationText("RESET CAL");
             Tamagotchi::triggerTalking();
             Serial.println("Calibration reset");
             btnAPending = false;
             Power::resetActivityTimer();
-        } else if (duration > 2000) {
+        } else if (duration > 500) {
+            // Hold 0.5–2s — calibrate wet
             lastReading = Sensors::read();
-            Settings::calibrateDry(lastReading.moisturePF);
-            Tamagotchi::showCalibrationText("DRY CAL");
+            Settings::calibrateWet(lastReading.moisturePF);
+            Tamagotchi::startWaterAnim();
             Tamagotchi::triggerTalking();
-            Serial.printf("Dry cal: %u pF\n", lastReading.moisturePF);
+            Serial.printf("Wet cal: %u pF\n", lastReading.moisturePF);
             btnAPending = false;
             Power::resetActivityTimer();
         } else {
+            // Short tap — count for multi-tap detection
             if (!btnAPending) {
                 btnAPending = true;
                 btnAClickCount = 1;
@@ -278,16 +238,20 @@ static void handleButton() {
     if (btnAPending && (millis() - btnAClickTime > KEY1_DOUBLE_CLICK_MS)) {
         btnAPending = false;
         lastReading = Sensors::read();
-        if (btnAClickCount >= 2) {
+        if (btnAClickCount >= 3) {
+            // Triple tap — calibrate dry
+            Settings::calibrateDry(lastReading.moisturePF);
+            Tamagotchi::showCalibrationText("DRY CAL");
+            Tamagotchi::triggerTalking();
+            Serial.printf("Dry cal: %u pF\n", lastReading.moisturePF);
+        } else if (btnAClickCount == 2) {
+            // Double tap — calibrate air
             Settings::calibrateAir(lastReading.moisturePF);
             Tamagotchi::showCalibrationText("AIR CAL");
+            Tamagotchi::triggerTalking();
             Serial.printf("Air cal: %u pF\n", lastReading.moisturePF);
-        } else {
-            Settings::calibrateWet(lastReading.moisturePF);
-            Tamagotchi::startWaterAnim();
-            Serial.printf("Wet cal: %u pF\n", lastReading.moisturePF);
         }
-        Tamagotchi::triggerTalking();
+        // Single tap — wake screen only, no calibration
         Power::resetActivityTimer();
         btnAClickCount = 0;
     }
@@ -338,10 +302,6 @@ static void handlePIR() {
         screenActive = true;
         Power::resetActivityTimer();
     }
-    if (digitalRead(PIR_PIN)) {
-        screenActive = true;
-        Power::resetActivityTimer();
-    }
 }
 
 static void handleSensors() {
@@ -357,7 +317,16 @@ static void handleSensors() {
 
 static void handleZigbee() {
 #ifdef ZIGBEE_MODE_ED
-    if (!zbInitialized) return;
+    // Wait for Zigbee to connect (non-blocking join)
+    if (!zbInitialized) {
+        if (Zigbee.connected()) {
+            Serial.println("Zigbee: connected");
+            zbInitialized = true;
+            lastZigbeeReport = 0;  // trigger first report immediately
+        } else {
+            return;
+        }
+    }
 
     unsigned long now = millis();
     unsigned long gap = now - lastZigbeeReport;
@@ -378,17 +347,48 @@ static void handleZigbee() {
     lastReading = Sensors::read();
     int batt = Power::getBatteryLevel();
     zigbeeSendReport(lastReading, batt);
+
+    // One-shot: configure battery reporting after first successful report
+    if (!zbBattReportingConfigured) {
+        zbBattReportingConfigured = true;
+        esp_zb_zcl_reporting_info_t batt_reporting;
+        memset(&batt_reporting, 0, sizeof(batt_reporting));
+        batt_reporting.direction = ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV;
+        batt_reporting.ep = ZB_TEMP_EP;
+        batt_reporting.cluster_id = ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG;
+        batt_reporting.cluster_role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE;
+        batt_reporting.attr_id = 0x0021;  // BatteryPercentageRemaining
+        batt_reporting.u.send_info.min_interval = 0;
+        batt_reporting.u.send_info.max_interval = ZIGBEE_ACTIVE_REPORT_INTERVAL_S;
+        batt_reporting.u.send_info.def_min_interval = 0;
+        batt_reporting.u.send_info.def_max_interval = ZIGBEE_ACTIVE_REPORT_INTERVAL_S;
+        batt_reporting.u.send_info.delta.u16 = 1;
+        batt_reporting.dst.profile_id = ESP_ZB_AF_HA_PROFILE_ID;
+        batt_reporting.manuf_code = ESP_ZB_ZCL_ATTR_NON_MANUFACTURER_SPECIFIC;
+        esp_err_t ret = esp_zb_zcl_update_reporting_info(&batt_reporting);
+        Serial.printf("Zigbee: battery reporting config %s (err=%d)\n",
+                      ret == ESP_OK ? "OK" : "FAIL", ret);
+    }
 #endif
 }
 
 static void handleSleep() {
+    // Timer wake: send one report then sleep again
+    if (Power::isWakingFromSleep() && !wokeFromPIR && zbInitialized) {
+        if (currentMode == MODE_ZIGBEE_ONLY) {
+            Serial.println("Timer wake in Zigbee Only — sleeping");
+            Power::enterDeepSleepTimerOnly(ZIGBEE_REPORT_INTERVAL_S);
+        } else if (currentMode == MODE_PIR_AUDIO || currentMode == MODE_PIR_MUTE) {
+            Serial.println("Timer wake in PIR mode — sleeping");
+            Power::enterDeepSleepWithTimer(ZIGBEE_REPORT_INTERVAL_S);
+        }
+    }
     // PIR modes: sleep after inactivity with timer for hourly zigbee
     if ((currentMode == MODE_PIR_AUDIO || currentMode == MODE_PIR_MUTE) &&
         Power::getInactiveMs() >= INACTIVITY_TIMEOUT) {
         Power::enterDeepSleepWithTimer(ZIGBEE_REPORT_INTERVAL_S);
     }
     // ALWAYS_ON modes: never sleep
-    // MODE_ZIGBEE_ONLY: handled in setup (immediate sleep after timer wake)
 }
 
 static void updateScreen() {
