@@ -1,4 +1,4 @@
-# Plant Tamagotchi — Nesso N1
+# Plant Pet — Nesso N1
 
 A Monstera plant character for the Nesso N1 that reacts to real soil moisture, temperature, and humidity.
 
@@ -7,7 +7,7 @@ A Monstera plant character for the Nesso N1 that reacts to real soil moisture, t
 - **Monstera pixel art** with fenestrated leaves, glossy highlights, and independent leaf sway
 - **Mood system** driven by soil moisture, temperature, and humidity
 - **5 display modes**: PIR+Audio, PIR+Mute, Always On+Audio, Always On+Mute, Zigbee Only (cycle with KEY2)
-- **Zigbee reporting**: 30s while awake, hourly timer wake from deep sleep
+- **Zigbee reporting**: every 30s while awake, hourly timer wake from deep sleep. Reporting to Home Assistant via Zigbee
 - **Calibration** for accurate soil moisture readings
 - **Deep sleep** with PIR motion wake
 
@@ -83,6 +83,15 @@ Calibration values are saved between deep sleep cycles (RTC memory). A full powe
 - **PIR**: Connected to GPIO2, triggers deep sleep wake
 - **Buzzer**: GPIO11, plays mood chimes
 
+## 3D Print Files
+
+3D enclosure parts are included in the repository under:
+
+- `3D Files/Nesso Plant Monitor Top Case.stl`
+- `3D Files/Nesso Plant Monitor Lower Case.stl`
+- `3D Files/Nesso Plant Monitor Power Button.stl`
+- `3D Files/Nesso Plant Monitor Mode Button.stl`
+
 ## Build & Flash (for agents)
 
 - **Board FQBN**: `esp32:esp32:arduino_nesso_n1`
@@ -110,12 +119,4 @@ Start here when working on this project:
 - **`nesso-plant-tamagotchi.ino`** — Arduino entry point; `setup()`/`loop()`, sensor reads, mood selection, mode cycling, deep sleep.
 - **`tamagotchi.cpp` / `tamagotchi.h`** — Plant and character rendering: `drawMonsteraLeaf()`, stem/leaf layout, mood-driven animation. This is where leaf silhouette, colors, and poses live.
 - **`config.h`** — Pins, mood thresholds (temp/humidity/soil), timing constants, and display dimensions (`DISP_W` = 135, `DISP_H` = 240).
-- **`monstera-leaves.svg`** — Reference art for the Monstera leaf shape (visual guide only, not compiled into the sketch).
 
-### Key constraints / decisions
-
-- Display is 135×240; the plant is drawn into an `M5Canvas sprite(&M5.Display)` using `fillEllipse`, `fillTriangle`, and `drawLine`.
-- Plant leaves use a **fixed green palette** independent of mood; mood is expressed through face, animation, droop, and overlays.
-- `MOOD_THIRSTY` (dry soil) uses a separate brown/olive leaf palette (`MONSTERA_DRY_LEAF_COLOR` / `MONSTERA_DRY_HIGHLIGHT`); the stem stays green in all moods.
-- The stem is drawn past the pot top (`plantBot` +18) so the pot covers its base with no gap.
-- Monstera leaves should read as broad, lobed, fenestrated shapes — prefer rounded sinus gaps over long triangular edge cuts.
